@@ -16,6 +16,7 @@ from app.schemas.school_admin import (
     UpdateSubjectRequest,
     UpdateTeacherRequest,
 )
+from app.services.school_assignment_service import school_assignment_service
 
 
 class SchoolAdminService:
@@ -23,6 +24,7 @@ class SchoolAdminService:
         self.repo = school_admin_repo
         self.attendance_repo = attendance_repository
         self.result_repo = result_repository
+        self.assignment_service = school_assignment_service
 
     # =========================
     # STATS
