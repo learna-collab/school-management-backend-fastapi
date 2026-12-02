@@ -602,21 +602,102 @@ class CBTService:
         self,
         db: AsyncSession,
         exam_id: UUID,
+        school_id: UUID,
     ) -> CBTApiResponse:
-        deleted = await self.repo.delete_exam(
-            db,
-            exam_id,
-        )
+        exam = await self.repo.get_exam_by_id(db, exam_id)
+        if not exam or exam.school_id != school_id:
+            return CBTApiResponse(success=False, message="Exam not found.")
 
+        # Capture students whose official term result may need recalculation.
+        attempts = await self.repo.get_exam_attempts(db, exam_id)
+        affected_students = {
+            attempt.student_id
+            for attempt in attempts
+            if attempt.submitted_at is not None
+            and attempt.status in (AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED)
+        }
+
+        deleted = await self.repo.delete_exam(db, exam_id, school_id)
         if not deleted:
-            return CBTApiResponse(
-                success=False,
-                message="Exam not found.",
-            )
+            await db.rollback()
+            return CBTApiResponse(success=False, message="Exam not found.")
 
-        return CBTApiResponse(
-            success=True,
-            message="Exam deleted successfully.",
+        try:
+            if exam.is_result_assessment and affected_students:
+                for student_id in affected_students:
+                    remaining_attempts = await self.repo.get_remaining_student_assessment_attempts(
+                        db,
+                        school_id=exam.school_id,
+                        session_id=exam.session_id,
+                        term_id=exam.term_id,
+                        class_id=exam.class_id,
+                        subject_id=exam.subject_id,
+                        student_id=student_id,
+                    )
+                    if remaining_attempts:
+                        # Existing synchronizer selects the best attempt for each
+                        # remaining assessment and preserves published result batches.
+                        await self._sync_attempt_to_term_result(db, remaining_attempts[0])
+                    else:
+                        await self._clear_deleted_assessment_result(
+                            db=db,
+                            exam=exam,
+                            student_id=student_id,
+                        )
+
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+        return CBTApiResponse(success=True, message="Exam deleted successfully.")
+
+    async def _clear_deleted_assessment_result(
+        self,
+        db: AsyncSession,
+        exam: CBTExam,
+        student_id: UUID,
+    ) -> None:
+        """Remove the deleted CBT contribution while retaining the result row."""
+        batch_result = await db.execute(
+            select(ResultBatch).where(
+                ResultBatch.school_id == exam.school_id,
+                ResultBatch.class_id == exam.class_id,
+                ResultBatch.session_id == exam.session_id,
+                ResultBatch.term_id == exam.term_id,
+            )
+        )
+        batch = batch_result.scalar_one_or_none()
+        if batch is None or batch.status == "PUBLISHED":
+            return
+
+        record_result = await db.execute(
+            select(ResultRecord).where(
+                ResultRecord.batch_id == batch.id,
+                ResultRecord.student_id == student_id,
+                ResultRecord.subject_id == exam.subject_id,
+            )
+        )
+        record = record_result.scalar_one_or_none()
+        if record is None:
+            return
+
+        record.ca_score = 0
+        record.exam_score = 0
+        record.total_score = 0
+        result_service = ResultService()
+        record.grade, record.remark = result_service.calculate_grade(0)
+
+        if batch.status in ("SUBMITTED", "APPROVED"):
+            batch.requires_review = True
+            if batch.status == "APPROVED":
+                batch.status = "SUBMITTED"
+
+        await db.flush()
+        await result_service._recalculate_batch(
+            db=db,
+            batch_id=batch.id,
+            school_id=exam.school_id,
         )
 
     # ===========================================================
@@ -665,6 +746,12 @@ class CBTService:
                 status = ExamAttemptStatus.IN_PROGRESS
                 attempt_id = attempt.id
 
+            attempts_used, highest_score = await self.repo.get_student_exam_attempt_stats(
+                db=db,
+                exam_id=exam.id,
+                student_id=user.id,
+            )
+
             responses.append(
                 StudentExamResponse(
                     id=exam.id,
@@ -681,6 +768,9 @@ class CBTService:
                     contribution_marks=exam.contribution_marks,
                     # Attempt configuration
                     max_attempts=exam.max_attempts,
+                    attempts_used=attempts_used,
+                    attempts_remaining=max(0, exam.max_attempts - attempts_used),
+                    highest_score=highest_score,
                     attempt_status=status,
                     attempt_id=attempt_id,
                 )

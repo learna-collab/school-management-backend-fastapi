@@ -707,6 +707,32 @@ async def school_admin_dashboard(
     )
 
 
+@router.delete("/students/{student_id}")
+async def delete_student(
+    student_id: UUID,
+    db: DBSession,
+    user: RequireSchoolAdmin,
+):
+    return await school_admin_service.delete_student(
+        db,
+        user.school_id,
+        student_id,
+    )
+
+
+@router.delete("/teachers/{teacher_id}")
+async def delete_teacher(
+    teacher_id: UUID,
+    db: DBSession,
+    user: RequireSchoolAdmin,
+):
+    return await school_admin_service.delete_teacher(
+        db,
+        user.school_id,
+        teacher_id,
+    )
+
+
 @router.put("/students/{student_id}")
 async def update_student(
     student_id: UUID,

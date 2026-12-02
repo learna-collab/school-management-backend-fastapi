@@ -156,12 +156,13 @@ async def delete_question(
 async def delete_exam(
     exam_id: UUID,
     db: DBSession,
-    _: RequireSchoolAdmin,
+    current_user: RequireSchoolAdmin,
 ):
     try:
         return await service.delete_exam(
             db=db,
             exam_id=exam_id,
+            school_id=current_user.school_id,
         )
     except Exception as e:
         raise HTTPException(

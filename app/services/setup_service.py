@@ -1,9 +1,12 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.class_subject import ClassSubject
+from app.models.cbt_exam import CBTExam
+from app.models.result_record import ResultRecord
 from app.models.classes import Class
 from app.models.subject import Subject
 from app.repositories.setup_repository import AcademicSetupRepository
@@ -1170,6 +1173,23 @@ class AcademicSetupService:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You cannot delete this subject.",
+            )
+
+        # A subject with exams or result rows must not be deleted because
+        # the CBTExam relationship cascades to its attempts and questions.
+        exam_count = await db.scalar(
+            select(func.count(CBTExam.id)).where(CBTExam.subject_id == subject.id)
+        )
+        result_count = await db.scalar(
+            select(func.count(ResultRecord.id)).where(ResultRecord.subject_id == subject.id)
+        )
+        if (exam_count or 0) > 0 or (result_count or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "This subject is linked to CBT examinations or result records. "
+                    "It cannot be deleted without damaging academic history."
+                ),
             )
 
         await self.repository.remove_subject_mappings(

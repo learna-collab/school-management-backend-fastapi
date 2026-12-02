@@ -27,6 +27,7 @@ class SchoolAssignmentRepository:
                 and_(
                     User.school_id == school_id,
                     User.role == UserRole.STUDENT,
+                    User.is_active.is_(True),
                 )
             )
             .options(
@@ -55,6 +56,7 @@ class SchoolAssignmentRepository:
                 and_(
                     User.school_id == school_id,
                     User.role == UserRole.TEACHER,
+                    User.is_active.is_(True),
                 )
             )
             .options(
@@ -82,6 +84,7 @@ class SchoolAssignmentRepository:
             and_(
                 User.school_id == school_id,
                 User.role == UserRole.STUDENT,
+                User.is_active.is_(True),
                 ~User.id.in_(
                     select(
                         StudentEnrollment.student_id,
@@ -113,6 +116,7 @@ class SchoolAssignmentRepository:
             and_(
                 User.school_id == school_id,
                 User.role == UserRole.TEACHER,
+                User.is_active.is_(True),
                 ~User.id.in_(
                     select(
                         TeacherClassSubject.teacher_id,
@@ -160,6 +164,7 @@ class SchoolAssignmentRepository:
             .where(
                 User.role == UserRole.STUDENT,
                 User.school_id == school_id,
+                User.is_active.is_(True),
                 User.id.not_in(enrolled_subquery),
             )
             .order_by(
@@ -235,6 +240,7 @@ class SchoolAssignmentRepository:
                 and_(
                     StudentEnrollment.class_id == class_id,
                     StudentEnrollment.session_id == session_id,
+                    User.is_active.is_(True),
                 )
             )
         )
@@ -258,6 +264,7 @@ class SchoolAssignmentRepository:
             )
             .where(
                 ClassTeacher.class_id == class_id,
+                User.is_active.is_(True),
             )
         )
 

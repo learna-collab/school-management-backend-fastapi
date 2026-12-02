@@ -2,6 +2,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.academic_template import AcademicTemplate
+from app.models.class_subject import ClassSubject
+from app.models.classes import Class
+from app.models.subject import Subject
 from app.models.class_template import ClassTemplate
 from app.models.subject_template import SubjectTemplate
 from app.models.template_class_subject import TemplateClassSubject
@@ -96,6 +99,7 @@ NURSERY_SUBJECTS = [
     "Social Habits",
     "Health Education",
     "Creative Arts",
+    "Igbo",
 ]
 
 
@@ -172,6 +176,7 @@ PRIMARY_SUBJECTS = [
     "Basic Digital Literacy",
     "Physical and Health Education",
     "Nigerian History",
+    "Igbo",
 ]
 
 
@@ -194,6 +199,7 @@ SECONDARY_SUBJECTS = [
     "Basic Digital Literacy",
     "Social and Citizenship Studies",
     "Nigerian History",
+    "Igbo",
 ]
 
 
@@ -745,6 +751,55 @@ async def ensure_class_subject_mappings(
     return mappings_created
 
 
+
+async def ensure_igbo_for_existing_school_classes(db: AsyncSession) -> None:
+    """Add Igbo to every existing school class without rebuilding setup.
+
+    This is idempotent: an existing school-level Igbo subject or class mapping
+    is reused. Historical enrollments, results, lessons and exams are untouched.
+    """
+    result = await db.execute(select(Class).order_by(Class.school_id, Class.name))
+    school_classes = list(result.scalars().all())
+    if not school_classes:
+        return
+
+    school_ids = {school_class.school_id for school_class in school_classes}
+    for school_id in school_ids:
+        subject_result = await db.execute(
+            select(Subject).where(
+                Subject.school_id == school_id,
+                Subject.name.ilike("Igbo"),
+            ).limit(1)
+        )
+        igbo_subject = subject_result.scalar_one_or_none()
+        if igbo_subject is None:
+            igbo_subject = Subject(
+                school_id=school_id,
+                template_subject_id=None,
+                name="Igbo",
+                code="IGB",
+                is_custom=True,
+            )
+            db.add(igbo_subject)
+            await db.flush()
+
+        for school_class in school_classes:
+            if school_class.school_id != school_id:
+                continue
+            mapping_result = await db.execute(
+                select(ClassSubject).where(
+                    ClassSubject.class_id == school_class.id,
+                    ClassSubject.subject_id == igbo_subject.id,
+                ).limit(1)
+            )
+            if mapping_result.scalar_one_or_none() is None:
+                db.add(ClassSubject(
+                    school_id=school_id,
+                    class_id=school_class.id,
+                    subject_id=igbo_subject.id,
+                ))
+    await db.flush()
+
 # ============================================================
 # MAIN SEEDER
 # ============================================================
@@ -886,7 +941,13 @@ async def seed_academic_templates(
             print(f"  Subject mappings created: {mappings_created}")
 
     # ========================================================
-    # 3. COMMIT
+    # 3. UPDATE ALREADY-CONFIGURED SCHOOL CLASSES
+    # ========================================================
+
+    await ensure_igbo_for_existing_school_classes(db)
+
+    # ========================================================
+    # 4. COMMIT
     # ========================================================
 
     await db.commit()

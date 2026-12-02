@@ -2,11 +2,14 @@ from io import BytesIO
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.models.cbt_exam import CBTExam
+from app.models.result_record import ResultRecord
 from app.repositories.attendance_repository import attendance_repository
 from app.repositories.result_repository import result_repository
 from app.repositories.school_admin_repository import school_admin_repo
@@ -77,6 +80,39 @@ class SchoolAdminService:
             }
             for t in users
         ]
+
+    async def delete_student(self, db, school_id: str, student_id: str):
+        student = await self.repo.get_student_by_id(
+            db,
+            UUID(str(school_id)),
+            UUID(str(student_id)),
+        )
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found.")
+        if not student.is_active:
+            return {"message": "Student account is already inactive."}
+
+        # Deactivate rather than hard-delete: attendance, results, fees and
+        # historical enrollments must remain available to the school.
+        student.is_active = False
+        await self.repo.commit(db)
+        return {"message": "Student deleted from the active directory. Historical records were preserved."}
+
+    async def delete_teacher(self, db, school_id: str, teacher_id: str):
+        teacher = await self.repo.get_teacher_by_id(
+            db,
+            UUID(str(school_id)),
+            UUID(str(teacher_id)),
+        )
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher not found.")
+        if not teacher.is_active:
+            return {"message": "Teacher account is already inactive."}
+
+        # Keep lesson/attendance/assignment history while preventing login.
+        teacher.is_active = False
+        await self.repo.commit(db)
+        return {"message": "Teacher deleted from the active directory. Historical records were preserved."}
 
     async def update_student(
         self,
@@ -289,16 +325,38 @@ class SchoolAdminService:
                 detail="Subject not found",
             )
 
-        await self.repo.delete_subject(
-            db,
-            subject,
+        # CBTExam has delete-orphan cascade relationships. Refuse to delete
+        # a subject that already owns exams or result records so deleting a
+        # subject cannot silently erase examination history.
+        exam_count = await db.scalar(
+            select(func.count(CBTExam.id)).where(CBTExam.subject_id == subject.id)
         )
+        result_count = await db.scalar(
+            select(func.count(ResultRecord.id)).where(ResultRecord.subject_id == subject.id)
+        )
+        if (exam_count or 0) > 0 or (result_count or 0) > 0:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This subject is linked to CBT examinations or published/result records. "
+                    "It cannot be deleted without damaging academic history. Remove or archive "
+                    "those records first."
+                ),
+            )
 
-        await self.repo.commit(db)
+        try:
+            await self.repo.delete_subject(db, subject)
+            await self.repo.commit(db)
+        except Exception as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This subject is still referenced by academic records and cannot be deleted."
+                ),
+            ) from exc
 
-        return {
-            "message": "Subject deleted successfully",
-        }
+        return {"message": "Subject deleted successfully"}
 
     async def export_results(
         self,

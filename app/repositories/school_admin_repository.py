@@ -18,6 +18,7 @@ class SchoolAdminRepository:
             select(func.count(User.id)).where(
                 User.school_id == school_id,
                 User.role == UserRole.STUDENT,
+                User.is_active.is_(True),
             ),
         )
         return result.scalar() or 0
@@ -27,6 +28,7 @@ class SchoolAdminRepository:
             select(func.count(User.id)).where(
                 User.school_id == school_id,
                 User.role == UserRole.TEACHER,
+                User.is_active.is_(True),
             ),
         )
         return result.scalar() or 0
@@ -45,6 +47,7 @@ class SchoolAdminRepository:
             select(User).where(
                 User.school_id == school_id,
                 User.role == UserRole.STUDENT,
+                User.is_active.is_(True),
             ),
         )
         return result.scalars().all()
@@ -57,6 +60,7 @@ class SchoolAdminRepository:
             select(User).where(
                 User.school_id == school_id,
                 User.role == UserRole.TEACHER,
+                User.is_active.is_(True),
             ),
         )
         return result.scalars().all()

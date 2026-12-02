@@ -386,6 +386,7 @@ class StudentExamResponse(BaseModel):
     attempt_number: int | None = None
     attempts_used: int = 0
     attempts_remaining: int = 0
+    highest_score: int = 0
 
     subject_name: str
     class_name: str

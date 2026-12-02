@@ -398,20 +398,78 @@ class CBTRepository:
         self,
         db: AsyncSession,
         exam_id: UUID,
+        school_id: UUID,
     ):
-        exam = await db.get(
-            CBTExam,
-            exam_id,
+        result = await db.execute(
+            select(CBTExam).where(
+                CBTExam.id == exam_id,
+                CBTExam.school_id == school_id,
+            )
         )
-
+        exam = result.scalar_one_or_none()
         if not exam:
             return False
 
+        # Relationships cascade the exam's questions, options, answers and attempts.
+        # The lookup is scoped to the authenticated school before deletion.
         await db.delete(exam)
-
-        await db.commit()
-
+        await db.flush()
         return True
+
+    async def get_remaining_student_assessment_attempts(
+        self,
+        db: AsyncSession,
+        *,
+        school_id: UUID,
+        session_id: UUID,
+        term_id: UUID,
+        class_id: UUID,
+        subject_id: UUID,
+        student_id: UUID,
+    ) -> list[CBTAttempt]:
+        result = await db.execute(
+            select(CBTAttempt)
+            .join(CBTExam, CBTExam.id == CBTAttempt.exam_id)
+            .where(
+                CBTExam.school_id == school_id,
+                CBTExam.session_id == session_id,
+                CBTExam.term_id == term_id,
+                CBTExam.class_id == class_id,
+                CBTExam.subject_id == subject_id,
+                CBTExam.is_result_assessment.is_(True),
+                CBTAttempt.student_id == student_id,
+                CBTAttempt.submitted_at.is_not(None),
+                CBTAttempt.status.in_([AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED]),
+            )
+            .order_by(CBTAttempt.submitted_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_student_exam_attempt_stats(
+        self,
+        db: AsyncSession,
+        exam_id: UUID,
+        student_id: UUID,
+    ) -> tuple[int, int]:
+        result = await db.execute(
+            select(
+                func.count(CBTAttempt.id),
+                func.coalesce(
+                    func.max(
+                        case(
+                            (CBTAttempt.submitted_at.is_not(None), CBTAttempt.score),
+                            else_=None,
+                        )
+                    ),
+                    0,
+                ),
+            ).where(
+                CBTAttempt.exam_id == exam_id,
+                CBTAttempt.student_id == student_id,
+            )
+        )
+        count, highest_score = result.one()
+        return int(count or 0), int(highest_score or 0)
 
     async def get_answer(
         self,
