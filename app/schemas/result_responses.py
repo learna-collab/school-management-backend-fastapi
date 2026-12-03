@@ -13,6 +13,9 @@ class SubjectScoreInput(BaseModel):
     ca_score: int = Field(ge=0, le=40)
     exam_score: int = Field(ge=0, le=60)
     teacher_comment: str | None = None
+    is_entered: bool = True
+    ca_entered: bool = True
+    exam_entered: bool = True
 
 
 class StudentResultInput(BaseModel):
@@ -63,6 +66,10 @@ class SubjectResultResponse(BaseModel):
 
     teacher_comment: str | None
 
+    is_entered: bool = True
+    ca_entered: bool = True
+    exam_entered: bool = True
+
 
 # ==========================================================
 # CLASS STUDENT RESPONSE
@@ -88,6 +95,8 @@ class ClassStudentResponse(BaseModel):
     passed_subjects: int
 
     failed_subjects: int
+
+    principal_comment: str | None = None
 
     subjects: list[SubjectResultResponse]
 
@@ -183,6 +192,8 @@ class StudentResultResponse(BaseModel):
 
     failed_subjects: int
 
+    principal_comment: str | None = None
+    result_date: datetime | None = None
     subjects: list[SubjectResultResponse]
 
 
@@ -199,6 +210,8 @@ class StudentResultData(BaseModel):
 
     passed_subjects: int
     failed_subjects: int
+    principal_comment: str | None = None
+    result_date: datetime | None = None
 
     subjects: list[SubjectResultResponse]
 

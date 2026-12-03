@@ -1,15 +1,14 @@
+import math
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.class_subject import ClassSubject
-from app.models.cbt_exam import CBTExam
-from app.models.result_record import ResultRecord
 from app.models.classes import Class
 from app.models.subject import Subject
 from app.repositories.setup_repository import AcademicSetupRepository
+from app.services.subject_deletion_service import subject_deletion_service
 from app.schemas.academic_setup import (
     AcademicSetupSummaryResponse,
     AcademicTemplateResponse,
@@ -207,13 +206,26 @@ class AcademicSetupService:
                 )
             )
 
-        response_classes.sort(
-            key=lambda cls: (
-                cls.level.value if hasattr(cls.level, "value") else str(cls.level),
-                cls.sort_order,
-                cls.name,
-            )
-        )
+        def _class_sort_key(cls):
+            """Sort classes safely when legacy rows have NULL or malformed values."""
+            raw_level = getattr(cls.level, "value", cls.level)
+            level_key = str(raw_level or "").strip().casefold()
+
+            raw_order = cls.sort_order
+            try:
+                # Database values may be integers, floats, or numeric strings.
+                numeric_order = float(raw_order)
+                if not math.isfinite(numeric_order):
+                    raise ValueError("sort_order must be finite")
+                order_key = (0, numeric_order, "")
+            except (TypeError, ValueError, OverflowError):
+                # NULL / malformed values sort after explicitly ordered classes.
+                order_key = (1, 0.0, str(raw_order or "").strip().casefold())
+
+            name_key = str(cls.name or "").strip().casefold()
+            return (level_key, order_key, name_key)
+
+        response_classes.sort(key=_class_sort_key)
 
         return SchoolAcademicSetupResponse(
             configured=True,
@@ -1158,68 +1170,11 @@ class AcademicSetupService:
         school_id: UUID,
         subject_id: UUID,
     ):
-        subject = await self.repository.get_subject(
-            db,
-            subject_id,
+        return await subject_deletion_service.delete_subject(
+            db=db,
+            school_id=school_id,
+            subject_id=subject_id,
         )
-
-        if not subject:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Subject not found.",
-            )
-
-        if subject.school_id != school_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You cannot delete this subject.",
-            )
-
-        # A subject with exams or result rows must not be deleted because
-        # the CBTExam relationship cascades to its attempts and questions.
-        exam_count = await db.scalar(
-            select(func.count(CBTExam.id)).where(CBTExam.subject_id == subject.id)
-        )
-        result_count = await db.scalar(
-            select(func.count(ResultRecord.id)).where(ResultRecord.subject_id == subject.id)
-        )
-        if (exam_count or 0) > 0 or (result_count or 0) > 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "This subject is linked to CBT examinations or result records. "
-                    "It cannot be deleted without damaging academic history."
-                ),
-            )
-
-        await self.repository.remove_subject_mappings(
-            db,
-            subject_id,
-        )
-
-        try:
-            await self.repository.delete_subject(
-                db,
-                subject,
-            )
-
-            await db.commit()
-
-        except Exception as exc:
-            await db.rollback()
-
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "This subject cannot be deleted because it is "
-                    "already referenced by other academic records. "
-                    "Remove those references first."
-                ),
-            ) from exc
-
-        return {
-            "message": "Subject deleted successfully.",
-        }
 
     # ==========================================================
     # ASSIGN SUBJECTS TO CLASS

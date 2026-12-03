@@ -311,9 +311,7 @@ class AttendanceRepository:
                 AttendanceSheet.class_id,
                 Class.name,
             )
-            .order_by(
-                Class.name,
-            )
+            .order_by(func.lower(Class.name))
         )
 
         return result.all()
@@ -377,9 +375,7 @@ class AttendanceRepository:
                 AttendanceSheet.class_id,
                 Class.name,
             )
-            .order_by(
-                Class.name,
-            )
+            .order_by(func.lower(Class.name))
         )
 
         return result.all()

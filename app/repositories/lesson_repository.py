@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -281,7 +281,7 @@ class LessonRepository:
         result = await db.execute(
             select(Class)
             .where(Class.template_class_id.isnot(None))
-            .order_by(Class.name.asc())
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         classes = result.scalars().all()

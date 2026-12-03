@@ -248,10 +248,12 @@ class ReportCardService:
     TEXT = colors.HexColor("#414141")
     TEXT_DARK = colors.HexColor("#2F2F2F")
 
-    HEADING = colors.HexColor("#5D5D5D")
+    HEADING = colors.HexColor("#102A56")
+    BRAND_BLUE = colors.HexColor("#1769D2")
+    BRAND_TEAL = colors.HexColor("#00A99A")
 
-    LIGHT_GREY = colors.HexColor("#F4F4F4")
-    MEDIUM_GREY = colors.HexColor("#E6E6E6")
+    LIGHT_GREY = colors.HexColor("#F4F7FC")
+    MEDIUM_GREY = colors.HexColor("#EAF2FF")
 
     # =========================================================================
     # FONTS
@@ -315,7 +317,7 @@ class ReportCardService:
             fontName=self.FONT_BOLD,
             fontSize=13,
             leading=14.5,
-            textColor=self.TEXT_DARK,
+            textColor=self.WHITE,
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -360,7 +362,7 @@ class ReportCardService:
             fontName=self.FONT_BOLD,
             fontSize=7.3,
             leading=8.2,
-            textColor=self.TEXT_DARK,
+            textColor=self.BRAND_BLUE,
             alignment=TA_LEFT,
             spaceBefore=0,
             spaceAfter=0,
@@ -379,6 +381,12 @@ class ReportCardService:
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
+        )
+
+        self.subject_table_header_style = ParagraphStyle(
+            "SubjectTableHeader",
+            parent=self.table_header_style,
+            textColor=self.WHITE,
         )
 
         # --------------------------------------------------------------
@@ -442,6 +450,8 @@ class ReportCardService:
         session = self._normalise_mapping(result_data.get("session") or {})
 
         term = self._normalise_mapping(result_data.get("term") or {})
+        student_info["session_name"] = session.get("name") or session.get("session_name") or session
+        student_info["term_name"] = term.get("name") or term.get("term_name") or term
 
         summary = self._normalise_mapping(result_data.get("summary") or {})
 
@@ -450,6 +460,9 @@ class ReportCardService:
         )
 
         staff = self._normalise_mapping(result_data.get("staff") or {})
+        result_date = result_data.get("result_date")
+        summary.setdefault("principal_comment", result_data.get("summary", {}).get("principal_comment"))
+        student_info["result_date"] = result_date
 
         subjects = result_data.get("subjects") or []
 
@@ -600,6 +613,16 @@ class ReportCardService:
                 self.SECTION_SPACING,
             )
         )
+
+        # =====================================================================
+        # PRINCIPAL / HEAD TEACHER REMARK
+        # =====================================================================
+
+        principal_comment = summary.get("principal_comment") or "No principal's remark has been added."
+        story.append(self._section_heading("PRINCIPAL / HEAD TEACHER'S REMARK"))
+        story.append(Spacer(1, self.INNER_SPACING))
+        story.append(self._build_principal_comment(principal_comment))
+        story.append(Spacer(1, self.SECTION_SPACING))
 
         # =====================================================================
         # GRADING KEY
@@ -1067,6 +1090,16 @@ class ReportCardService:
                     class_size,
                 ),
             ],
+            [
+                self._label_value(
+                    "RESULT DATE",
+                    self._format_date(student.get("result_date")),
+                ),
+                self._label_value(
+                    "ACADEMIC PERIOD",
+                    " ".join(part for part in [student.get("session_name"), student.get("term_name")] if part) or "See report heading",
+                ),
+            ],
         ]
 
         table = Table(
@@ -1133,6 +1166,34 @@ class ReportCardService:
     # =========================================================================
     # LABEL / VALUE
     # =========================================================================
+
+    @staticmethod
+    def _format_date(value: Any) -> str:
+        if not value:
+            return "—"
+        try:
+            from datetime import date, datetime
+            if isinstance(value, datetime):
+                return value.strftime("%d %B %Y")
+            if isinstance(value, date):
+                return value.strftime("%d %B %Y")
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return parsed.strftime("%d %B %Y")
+        except (TypeError, ValueError):
+            return str(value)
+
+    def _build_principal_comment(self, comment: str) -> Table:
+        paragraph = Paragraph(html.escape(str(comment)), self.table_body_style)
+        table = Table([[paragraph]], colWidths=[self.CONTENT_WIDTH])
+        table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.55, self.GRID_DARK),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F0F7FF")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2.5 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 2.5 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.0 * mm),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0 * mm),
+        ]))
+        return table
 
     def _label_value(
         self,
@@ -1225,27 +1286,27 @@ class ReportCardService:
         header = [
             Paragraph(
                 "SUBJECT",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
             Paragraph(
                 "CA",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
             Paragraph(
                 "EXAM",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
             Paragraph(
                 "TOTAL",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
             Paragraph(
                 "GRADE",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
             Paragraph(
                 "REMARKS",
-                self.table_header_style,
+                self.subject_table_header_style,
             ),
         ]
 
@@ -1356,7 +1417,13 @@ class ReportCardService:
                         "BACKGROUND",
                         (0, 0),
                         (-1, 0),
-                        self.MEDIUM_GREY,
+                        self.HEADING,
+                    ),
+                    (
+                        "ROWBACKGROUNDS",
+                        (0, 1),
+                        (-1, -1),
+                        [self.WHITE, self.LIGHT_GREY],
                     ),
                     (
                         "VALIGN",
@@ -1976,6 +2043,9 @@ class ReportCardService:
             dict,
         ):
             return value
+
+        if isinstance(value, str):
+            return {"name": value}
 
         # ---------------------------------------------------------------------
         # Pydantic v2

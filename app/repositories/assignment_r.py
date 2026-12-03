@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, not_, select
+from sqlalchemy import delete, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,10 +24,7 @@ class AssignmentRepository:
         result = await db.execute(
             select(Class)
             .where(Class.school_id == school_id)
-            .order_by(
-                Class.sort_order,
-                Class.name,
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         return result.scalars().all()

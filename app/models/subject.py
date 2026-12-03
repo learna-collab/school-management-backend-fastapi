@@ -21,6 +21,13 @@ class Subject(
 
     name: Mapped[str] = mapped_column(String(255))
 
+    # Resolve the canonical curriculum name when a legacy school Subject
+    # row has an empty/whitespace name. No schema migration is required.
+    template_subject = relationship(
+        "SubjectTemplate",
+        foreign_keys=[template_subject_id],
+    )
+
     code: Mapped[str | None] = mapped_column(
         String(50),
         nullable=True,

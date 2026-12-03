@@ -605,6 +605,9 @@ class ResultRepository:
         grade: str,
         remark: str,
         teacher_comment: str | None,
+        is_entered: bool = True,
+        ca_entered: bool = True,
+        exam_entered: bool = True,
     ):
         record = await self.get_existing_record(
             db=db,
@@ -614,12 +617,18 @@ class ResultRepository:
         )
 
         if record:
-            record.ca_score = ca_score
-            record.exam_score = exam_score
-            record.total_score = total_score
-            record.grade = grade
-            record.remark = remark
-            record.teacher_comment = teacher_comment
+            # An untouched assessment cell must not erase a score already
+            # recorded by a teacher or imported from a CBT examination.
+            if not (record.is_entered and not ca_entered and not exam_entered):
+                record.ca_score = ca_score
+                record.exam_score = exam_score
+                record.total_score = total_score
+                record.grade = grade
+                record.remark = remark
+                record.teacher_comment = teacher_comment
+                record.ca_entered = ca_entered
+                record.exam_entered = exam_entered
+                record.is_entered = ca_entered and exam_entered
 
         else:
             record = ResultRecord(
@@ -633,6 +642,9 @@ class ResultRepository:
                 grade=grade,
                 remark=remark,
                 teacher_comment=teacher_comment,
+                is_entered=ca_entered and exam_entered,
+                ca_entered=ca_entered,
+                exam_entered=exam_entered,
             )
 
             db.add(record)

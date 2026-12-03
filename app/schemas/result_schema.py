@@ -22,6 +22,10 @@ class SubjectScoreInput(BaseModel):
     )
 
     teacher_comment: str | None = None
+    # Defaults to True for compatibility with older frontend versions.
+    is_entered: bool = True
+    ca_entered: bool = True
+    exam_entered: bool = True
 
 
 class StudentResultInput(BaseModel):
@@ -101,6 +105,10 @@ class ResultRecordResponse(BaseModel):
     remark: str | None
 
     teacher_comment: str | None
+
+    is_entered: bool = True
+    ca_entered: bool = True
+    exam_entered: bool = True
 
 
 # =====================================================
@@ -280,3 +288,7 @@ class ResultApprovalActionResponse(BaseModel):
     status: str
 
     message: str
+
+
+class UpdatePrincipalComment(BaseModel):
+    principal_comment: str = Field(default="", max_length=2000)

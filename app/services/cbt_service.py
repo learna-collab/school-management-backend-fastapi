@@ -1674,6 +1674,9 @@ class CBTService:
                 grade=grade,
                 remark=remark,
                 teacher_comment=None,
+                is_entered=True,
+                ca_entered=True,
+                exam_entered=True,
             )
 
             db.add(record)
@@ -1684,6 +1687,9 @@ class CBTService:
             record.total_score = total_score
             record.grade = grade
             record.remark = remark
+            record.is_entered = True
+            record.ca_entered = True
+            record.exam_entered = True
 
             # Preserve the existing teacher comment.
 

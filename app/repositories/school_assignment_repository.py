@@ -27,7 +27,6 @@ class SchoolAssignmentRepository:
                 and_(
                     User.school_id == school_id,
                     User.role == UserRole.STUDENT,
-                    User.is_active.is_(True),
                 )
             )
             .options(

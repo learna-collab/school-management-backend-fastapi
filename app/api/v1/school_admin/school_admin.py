@@ -15,6 +15,7 @@ from app.schemas.result_responses import (
 from app.schemas.result_schema import (
     RejectResultRequest,
     UpdateResultRecord,
+    UpdatePrincipalComment,
 )
 from app.schemas.school import SchoolOnboardingRequest
 from app.schemas.school_admin import (
@@ -717,6 +718,34 @@ async def delete_student(
         db,
         user.school_id,
         student_id,
+    )
+
+
+@router.delete("/students/{student_id}/permanent")
+async def permanently_remove_student(
+    student_id: UUID,
+    db: DBSession,
+    user: RequireSchoolAdmin,
+):
+    return await school_admin_service.permanently_remove_student(
+        db, user.school_id, student_id
+    )
+
+
+@router.put("/results/{batch_id}/students/{student_id}/principal-comment")
+async def update_principal_comment(
+    batch_id: UUID,
+    student_id: UUID,
+    payload: UpdatePrincipalComment,
+    db: DBSession,
+    user: RequireSchoolAdmin,
+):
+    return await result_service.update_principal_comment(
+        db=db,
+        batch_id=batch_id,
+        student_id=student_id,
+        school_id=user.school_id,
+        comment=payload.principal_comment,
     )
 
 

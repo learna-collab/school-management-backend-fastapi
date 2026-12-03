@@ -88,23 +88,68 @@ class TeacherService:
                 detail="You are not assigned to this class",
             )
 
-        assignments = await self.repo.get_class_subjects(
+        # ClassSubject is the canonical class curriculum mapping.
+        # TeacherClassSubject is also included for schools whose existing
+        # data predates the class-wide mapping flow or where subjects were
+        # assigned directly to a teacher. Combining both sources prevents
+        # valid class subjects from disappearing from result assessment.
+        class_assignments = await self.repo.get_class_subjects(
             db,
+            class_id,
+        )
+        teacher_assignments = await self.repo.get_teacher_subjects(
+            db,
+            teacher.id,
             class_id,
         )
 
         unique_subjects = {}
 
-        for item in assignments:
-            subject_id = str(item.subject_id)
+        def subject_display_name(subject):
+            stored_name = (subject.name or "").strip()
+            if stored_name:
+                return stored_name
 
-            if subject_id not in unique_subjects:
+            template_subject = getattr(subject, "template_subject", None)
+            template_name = (getattr(template_subject, "name", None) or "").strip()
+            if template_name:
+                return template_name
+
+            code = (subject.code or "").strip()
+            return f"Subject ({code})" if code else "Unnamed subject"
+
+        for item in class_assignments:
+            subject = item.subject
+            if not subject or subject.school_id != teacher.school_id:
+                continue
+
+            subject_id = str(subject.id)
+            display_name = subject_display_name(subject)
+            existing = unique_subjects.get(subject_id)
+            if display_name != "Unnamed subject" or not existing:
                 unique_subjects[subject_id] = {
                     "id": subject_id,
-                    "name": item.subject.name,
+                    "name": display_name,
                 }
 
-        return list(unique_subjects.values())
+        for item in teacher_assignments:
+            subject = item.subject
+            if not subject or subject.school_id != teacher.school_id:
+                continue
+
+            subject_id = str(subject.id)
+            display_name = subject_display_name(subject)
+            existing = unique_subjects.get(subject_id)
+            if display_name != "Unnamed subject" or not existing:
+                unique_subjects[subject_id] = {
+                    "id": subject_id,
+                    "name": display_name,
+                }
+
+        return sorted(
+            unique_subjects.values(),
+            key=lambda subject: (subject["name"].casefold(), subject["id"]),
+        )
 
 
 teacher_service = TeacherService()

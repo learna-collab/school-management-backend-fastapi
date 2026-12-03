@@ -18,6 +18,7 @@ from app.models.school_academic_period import SchoolAcademicPeriod
 from app.models.student import StudentProfile
 from app.models.teacher import TeacherProfile
 from app.models.teacher_class_subject import TeacherClassSubject
+from app.models.user import User
 from app.models.terms import Term
 
 
@@ -249,8 +250,11 @@ class DashboardRepository:
         class_id,
     ):
         return await db.scalar(
-            select(func.count(func.distinct(StudentEnrollment.student_id))).where(
-                StudentEnrollment.class_id == class_id
+            select(func.count(func.distinct(StudentEnrollment.student_id)))
+            .join(User, User.id == StudentEnrollment.student_id)
+            .where(
+                StudentEnrollment.class_id == class_id,
+                User.is_active.is_(True),
             )
         )
 
@@ -276,7 +280,11 @@ class DashboardRepository:
                 ClassTeacher,
                 ClassTeacher.class_id == StudentEnrollment.class_id,
             )
-            .where(ClassTeacher.teacher_id == teacher_id)
+            .join(User, User.id == StudentEnrollment.student_id)
+            .where(
+                ClassTeacher.teacher_id == teacher_id,
+                User.is_active.is_(True),
+            )
         )
 
         return result or 0
@@ -324,7 +332,7 @@ class DashboardRepository:
                 Class.id == ClassTeacher.class_id,
             )
             .where(ClassTeacher.teacher_id == teacher_id)
-            .order_by(Class.name)
+            .order_by(func.lower(Class.name))
         )
 
         return result.mappings().all()

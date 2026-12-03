@@ -60,7 +60,7 @@ class ResultMapper:
 
         for summary in sorted(
             batch.summaries,
-            key=lambda x: x.position,
+            key=lambda x: (x.position is None, x.position or 0),
         ):
             student = summary.student
 
@@ -81,6 +81,9 @@ class ResultMapper:
                         grade=record.grade,
                         remark=record.remark,
                         teacher_comment=record.teacher_comment,
+                        is_entered=record.is_entered,
+                        ca_entered=record.ca_entered,
+                        exam_entered=record.exam_entered,
                     )
                 )
 
@@ -93,6 +96,7 @@ class ResultMapper:
                     position=summary.position,
                     passed_subjects=summary.passed_subjects,
                     failed_subjects=summary.failed_subjects,
+                    principal_comment=summary.principal_comment,
                     subjects=student_subjects,
                 )
             )
@@ -143,6 +147,9 @@ class ResultMapper:
                     grade=record.grade,
                     remark=record.remark,
                     teacher_comment=record.teacher_comment,
+                    is_entered=record.is_entered,
+                    ca_entered=record.ca_entered,
+                    exam_entered=record.exam_entered,
                 )
             )
 
@@ -157,5 +164,7 @@ class ResultMapper:
             position=summary.position,
             passed_subjects=summary.passed_subjects,
             failed_subjects=summary.failed_subjects,
+            principal_comment=summary.principal_comment,
+            result_date=batch.published_at or batch.created_at,
             subjects=subjects,
         )

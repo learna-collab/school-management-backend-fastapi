@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -11,6 +11,7 @@ from app.models.student import StudentProfile
 from app.models.subject import Subject
 from app.models.teacher import TeacherProfile
 from app.models.teacher_class_subject import TeacherClassSubject
+from app.models.user import User
 
 
 class TeacherAssignmentRepository:
@@ -95,7 +96,10 @@ class TeacherAssignmentRepository:
                 StudentEnrollment,
                 StudentEnrollment.student_id == StudentProfile.user_id,
             )
+            .join(User, User.id == StudentProfile.user_id)
             .where(
+                User.is_active.is_(True),
+                StudentProfile.school_id.is_not(None),
                 StudentEnrollment.class_id == class_id,
                 StudentEnrollment.session_id == session_id,
             )
@@ -121,7 +125,11 @@ class TeacherAssignmentRepository:
                 TeacherClassSubject.teacher_id == teacher_id,
                 TeacherClassSubject.class_id == class_id,
             )
-            .options(joinedload(TeacherClassSubject.subject))
+            .options(
+                joinedload(TeacherClassSubject.subject).joinedload(
+                    Subject.template_subject
+                )
+            )
         )
 
         return result.scalars().all()
@@ -134,8 +142,13 @@ class TeacherAssignmentRepository:
         result = await db.execute(
             select(ClassSubject)
             .where(ClassSubject.class_id == class_id)
-            .options(joinedload(ClassSubject.subject))
-            .order_by(ClassSubject.created_at)
+            .options(
+                joinedload(ClassSubject.subject).joinedload(
+                    Subject.template_subject
+                )
+            )
+            .join(Subject, Subject.id == ClassSubject.subject_id)
+            .order_by(func.lower(Subject.name), Subject.id)
         )
 
         return result.scalars().all()

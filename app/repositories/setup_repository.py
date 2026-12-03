@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -116,10 +116,7 @@ class AcademicSetupRepository:
             .options(
                 selectinload(Class.class_subjects).selectinload(ClassSubject.subject)
             )
-            .order_by(
-                Class.sort_order,
-                Class.name,
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         result = await db.execute(stmt)
@@ -159,10 +156,7 @@ class AcademicSetupRepository:
             .options(
                 selectinload(Class.class_subjects).selectinload(ClassSubject.subject)
             )
-            .order_by(
-                Class.sort_order,
-                Class.name,
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         result = await db.execute(stmt)

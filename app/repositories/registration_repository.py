@@ -85,10 +85,7 @@ class RegistrationRepository:
             .where(
                 Class.school_id == school_id,
             )
-            .order_by(
-                Class.sort_order,
-                Class.name,
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         return result.scalars().all()
@@ -103,10 +100,7 @@ class RegistrationRepository:
             .where(
                 Class.school_id == school_id,
             )
-            .order_by(
-                Class.sort_order,
-                Class.name,
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         return result.scalars().all()

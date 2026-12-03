@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter
 
 from app.core.deps import DBSession, RequireSchoolAdmin
@@ -166,7 +168,7 @@ async def create_subject(
 
 @router.patch("/subjects/{subject_id}")
 async def update_subject(
-    subject_id,
+    subject_id: UUID,
     payload: UpdateSubjectRequest,
     db: DBSession,
     current_user: RequireSchoolAdmin,
@@ -181,7 +183,7 @@ async def update_subject(
 
 @router.delete("/subjects/{subject_id}")
 async def delete_subject(
-    subject_id,
+    subject_id: UUID,
     db: DBSession,
     current_user: RequireSchoolAdmin,
 ):

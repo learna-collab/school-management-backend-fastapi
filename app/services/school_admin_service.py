@@ -2,14 +2,11 @@ from io import BytesIO
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from app.models.cbt_exam import CBTExam
-from app.models.result_record import ResultRecord
 from app.repositories.attendance_repository import attendance_repository
 from app.repositories.result_repository import result_repository
 from app.repositories.school_admin_repository import school_admin_repo
@@ -20,6 +17,7 @@ from app.schemas.school_admin import (
     UpdateTeacherRequest,
 )
 from app.services.school_assignment_service import school_assignment_service
+from app.services.subject_deletion_service import subject_deletion_service
 
 
 class SchoolAdminService:
@@ -97,6 +95,30 @@ class SchoolAdminService:
         student.is_active = False
         await self.repo.commit(db)
         return {"message": "Student deleted from the active directory. Historical records were preserved."}
+
+    async def permanently_remove_student(self, db, school_id: str, student_id: str):
+        """Detach a student from this school without destroying academic history.
+
+        User/result/attendance/enrolment rows are intentionally retained because
+        historical records reference the student. The account is deactivated and
+        both tenant links are cleared so it no longer belongs to this school.
+        """
+        student = await self.repo.get_student_by_id(
+            db, UUID(str(school_id)), UUID(str(student_id))
+        )
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found in this school.")
+
+        student.is_active = False
+        student.school_id = None
+        if student.student_profile is not None:
+            student.student_profile.school_id = None
+
+        await self.repo.commit(db)
+        return {
+            "message": "Student permanently removed from this school. Historical academic and financial records have been retained.",
+            "student_id": str(student_id),
+        }
 
     async def delete_teacher(self, db, school_id: str, teacher_id: str):
         teacher = await self.repo.get_teacher_by_id(
@@ -313,50 +335,11 @@ class SchoolAdminService:
         school_id: str,
         subject_id: str,
     ):
-        subject = await self.repo.get_subject_by_id(
-            db,
-            school_id,
-            subject_id,
+        return await subject_deletion_service.delete_subject(
+            db=db,
+            school_id=UUID(str(school_id)),
+            subject_id=UUID(str(subject_id)),
         )
-
-        if not subject:
-            raise HTTPException(
-                status_code=404,
-                detail="Subject not found",
-            )
-
-        # CBTExam has delete-orphan cascade relationships. Refuse to delete
-        # a subject that already owns exams or result records so deleting a
-        # subject cannot silently erase examination history.
-        exam_count = await db.scalar(
-            select(func.count(CBTExam.id)).where(CBTExam.subject_id == subject.id)
-        )
-        result_count = await db.scalar(
-            select(func.count(ResultRecord.id)).where(ResultRecord.subject_id == subject.id)
-        )
-        if (exam_count or 0) > 0 or (result_count or 0) > 0:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "This subject is linked to CBT examinations or published/result records. "
-                    "It cannot be deleted without damaging academic history. Remove or archive "
-                    "those records first."
-                ),
-            )
-
-        try:
-            await self.repo.delete_subject(db, subject)
-            await self.repo.commit(db)
-        except Exception as exc:
-            await db.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "This subject is still referenced by academic records and cannot be deleted."
-                ),
-            ) from exc
-
-        return {"message": "Subject deleted successfully"}
 
     async def export_results(
         self,

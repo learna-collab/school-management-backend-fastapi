@@ -134,7 +134,9 @@ class AdminSettingsService:
         school_id: UUID,
         file: UploadFile,
     ):
-        if not file.content_type.startswith("image/"):
+        if not file.content_type or file.content_type.lower() not in {
+            "image/jpeg", "image/png", "image/webp", "image/gif"
+        }:
             raise HTTPException(
                 status_code=400,
                 detail="Only image files are allowed.",

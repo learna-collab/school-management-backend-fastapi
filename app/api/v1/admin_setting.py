@@ -4,6 +4,7 @@ from fastapi import APIRouter, File, UploadFile, status
 
 from app.core.deps import DBSession, RequireSchoolAdmin
 from app.schemas.admin_settings import (
+    AdminProfileUpdateRequest,
     ChangePasswordRequest,
     SchoolSettingsResponse,
     UpdateSchoolSettingsRequest,
@@ -111,4 +112,29 @@ async def upload_logo(
     return {
         "message": "Logo uploaded successfully.",
         "logo_url": logo_url,
+    }
+
+
+@router.get("/admin-profile")
+async def get_admin_profile(current_user: RequireSchoolAdmin):
+    return {
+        "first_name": current_user.first_name or "",
+        "last_name": current_user.last_name or "",
+    }
+
+
+@router.put("/admin-profile")
+async def update_admin_profile(
+    payload: AdminProfileUpdateRequest,
+    db: DBSession,
+    current_user: RequireSchoolAdmin,
+):
+    current_user.first_name = payload.first_name.strip()
+    current_user.last_name = payload.last_name.strip()
+    await db.commit()
+    await db.refresh(current_user)
+    return {
+        "message": "Administrator name updated successfully.",
+        "first_name": current_user.first_name,
+        "last_name": current_user.last_name,
     }

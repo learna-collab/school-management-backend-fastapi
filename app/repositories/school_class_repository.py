@@ -11,6 +11,7 @@ from app.models.classes import Class
 from app.models.enrollment import StudentEnrollment
 from app.models.subject import Subject
 from app.models.teacher_class_subject import TeacherClassSubject
+from app.models.user import User
 
 
 class SchoolClassRepository:
@@ -36,7 +37,9 @@ class SchoolClassRepository:
         students_count = await db.scalar(
             select(func.count())
             .select_from(StudentEnrollment)
+            .join(User, User.id == StudentEnrollment.student_id)
             .where(
+                User.is_active.is_(True),
                 StudentEnrollment.class_id == class_id,
                 StudentEnrollment.session_id == session_id,
             )
@@ -109,6 +112,10 @@ class SchoolClassRepository:
                 StudentEnrollment.class_id == Class.id,
             )
             .outerjoin(
+                User,
+                User.id == StudentEnrollment.student_id,
+            )
+            .outerjoin(
                 ClassTeacher,
                 ClassTeacher.class_id == Class.id,
             )
@@ -118,11 +125,10 @@ class SchoolClassRepository:
             )
             .where(
                 Class.school_id == school_id,
+                (User.is_active.is_(True)) | (StudentEnrollment.student_id.is_(None)),
             )
             .group_by(Class.id)
-            .order_by(
-                Class.created_at.desc(),
-            )
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         return [

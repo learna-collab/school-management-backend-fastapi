@@ -132,6 +132,9 @@ class ResultService:
                     grade=grade,
                     remark=remark,
                     teacher_comment=score.teacher_comment,
+                    is_entered=score.ca_entered and score.exam_entered,
+                    ca_entered=score.ca_entered,
+                    exam_entered=score.exam_entered,
                 )
 
         await self._recalculate_batch(
@@ -180,6 +183,11 @@ class ResultService:
         failed = defaultdict(int)
 
         for record in batch.records:
+            if not (record.ca_entered and record.exam_entered):
+                record.is_entered = False
+                continue
+            record.is_entered = True
+
             total = record.ca_score + record.exam_score
 
             grade, remark = self.calculate_grade(total)
@@ -199,6 +207,41 @@ class ResultService:
         positions = self.generate_positions(totals)
 
         summaries = {summary.student_id: summary for summary in batch.summaries}
+
+        # Keep every currently enrolled student visible in the editable result
+        # workspace, even when no assessment has been entered for them yet.
+        class_students = await self.assignment_repo.get_students_by_class(
+            db=db,
+            class_id=batch.class_id,
+            session_id=batch.session_id,
+            term_id=batch.term_id,
+        )
+        for student_profile in class_students:
+            student_id = student_profile.user_id
+            if student_id not in summaries:
+                summary = ResultSummary(
+                    school_id=batch.school_id,
+                    batch_id=batch.id,
+                    student_id=student_id,
+                    total_score=0,
+                    average_score=0,
+                    subjects_offered=0,
+                    passed_subjects=0,
+                    failed_subjects=0,
+                    position=None,
+                )
+                await self.repo.save_summary(db, summary)
+                summaries[student_id] = summary
+
+        for student_id, summary in summaries.items():
+            if student_id not in totals:
+                summary.total_score = 0
+                summary.average_score = 0
+                summary.subjects_offered = 0
+                summary.passed_subjects = 0
+                summary.failed_subjects = 0
+                summary.position = None
+                await self.repo.save_summary(db, summary)
 
         for student_id in totals:
             average = round(
@@ -838,6 +881,9 @@ class ResultService:
             record.grade = grade
             record.remark = remark
             record.teacher_comment = payload.teacher_comment
+            record.is_entered = True
+            record.ca_entered = True
+            record.exam_entered = True
 
             await self.repo.update_record(
                 db,
@@ -951,6 +997,26 @@ class ResultService:
 
         return ResultMapper.class_result(batch)
 
+    async def update_principal_comment(
+        self, db, batch_id, student_id, school_id, comment: str | None
+    ):
+        batch = await self.repo.get_batch_with_records(
+            db=db, batch_id=batch_id, school_id=school_id
+        )
+        if not batch:
+            raise HTTPException(status_code=404, detail="Result batch not found.")
+        summary = await self.repo.get_student_summary(db, batch_id, student_id)
+        if not summary:
+            raise HTTPException(status_code=404, detail="Student result summary not found.")
+        if batch.status not in ("APPROVED", "PUBLISHED"):
+            raise HTTPException(
+                status_code=400,
+                detail="Principal remarks can only be added after results are approved.",
+            )
+        summary.principal_comment = (comment or "").strip() or None
+        await self.repo.commit(db)
+        return {"message": "Principal's remark saved successfully."}
+
     async def get_student_result(
         self,
         db,
@@ -1036,9 +1102,9 @@ class ResultService:
                     None,
                 )
 
-        principal_name = None
+        principal_name = (getattr(school, "contact_person", None) or "").strip() or None
 
-        if principal:
+        if not principal_name and principal:
             principal_name = (
                 f"{getattr(principal, 'first_name', '')} {getattr(principal, 'last_name', '')}"
             ).strip()
@@ -1054,7 +1120,8 @@ class ResultService:
             "school": {
                 "id": school.id if school else None,
                 "name": school.name if school else "",
-                "logo": getattr(school, "logo", None),
+                "logo": getattr(school, "logo_url", None),
+                "logo_url": getattr(school, "logo_url", None),
                 "address": getattr(school, "address", ""),
                 "phone": getattr(school, "phone_number", ""),
                 "email": getattr(school, "email", ""),
@@ -1082,7 +1149,9 @@ class ResultService:
                 "passed_subjects": response.passed_subjects,
                 "failed_subjects": response.failed_subjects,
                 "subjects_offered": len(response.subjects),
+                "principal_comment": response.principal_comment,
             },
+            "result_date": batch.published_at or batch.created_at,
             "class_statistics": {
                 "class_size": meta["total_students"],
                 "highest_average": meta["highest_average"],
