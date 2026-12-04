@@ -336,6 +336,17 @@ class DashboardRepository:
             .scalar_subquery()
         )
 
+        # Deduplicate teacher-class assignments in a subquery rather than
+        # applying DISTINCT to the outer SELECT. PostgreSQL requires every
+        # ORDER BY expression (including lower(Class.name)) to appear in a
+        # SELECT DISTINCT list.
+        teacher_class_ids = (
+            select(ClassTeacher.class_id)
+            .where(ClassTeacher.teacher_id == teacher_id)
+            .distinct()
+            .subquery()
+        )
+
         result = await db.execute(
             select(
                 Class.id.label("id"),
@@ -344,9 +355,7 @@ class DashboardRepository:
                 students_count.label("students_count"),
                 subjects_count.label("subjects_count"),
             )
-            .join(ClassTeacher, Class.id == ClassTeacher.class_id)
-            .where(ClassTeacher.teacher_id == teacher_id)
-            .distinct()
+            .join(teacher_class_ids, Class.id == teacher_class_ids.c.class_id)
             .order_by(func.lower(Class.name), Class.id)
         )
 
