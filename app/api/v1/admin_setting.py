@@ -103,16 +103,11 @@ async def upload_logo(
         • upload to storage
         • save logo_url
     """
-    logo_url = await service.upload_logo(
+    return await service.upload_logo(
         db=db,
         school_id=current_user.school_id,
         file=logo,
     )
-
-    return {
-        "message": "Logo uploaded successfully.",
-        "logo_url": logo_url,
-    }
 
 
 @router.get("/admin-profile")

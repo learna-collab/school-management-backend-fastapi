@@ -142,21 +142,36 @@ class AdminSettingsService:
                 detail="Only image files are allowed.",
             )
 
-        logo_url = await cloudinary_service.upload_file(
+        school = await self.repository.get_school(
+            db,
+            school_id,
+        )
+        if not school:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="School not found.",
+            )
+
+        upload_result = await cloudinary_service.upload_file(
             file=file,
             folder="schools/logos",
             public_id=str(school_id),
             resource_type="image",
         )
+        # CloudinaryService returns metadata, not a URL string. Persist the
+        # secure URL and pass the School instance expected by the repository.
+        logo_url = upload_result.get("url")
+        if not logo_url:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Logo storage did not return a secure URL.",
+            )
 
         school = await self.repository.update_logo(
             db=db,
-            school_id=school_id,
+            school=school,
             logo_url=logo_url,
         )
-
-        await db.commit()
-        await db.refresh(school)
 
         return {
             "message": "School logo uploaded successfully.",

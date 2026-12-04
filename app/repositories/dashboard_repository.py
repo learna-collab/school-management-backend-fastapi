@@ -304,35 +304,50 @@ class DashboardRepository:
         self,
         db,
         teacher_id,
+        session_id=None,
     ):
+        # Keep this count identical to the student list used by the teacher
+        # attendance register: active users with a student profile enrolled
+        # in the selected academic session. Counting every historical
+        # enrollment made class cards disagree with the attendance roster.
         students_count = (
-            select(func.count(StudentEnrollment.student_id))
-            .where(StudentEnrollment.class_id == ClassTeacher.class_id)
-            .correlate(ClassTeacher)
-            .scalar_subquery()
+            select(func.count(func.distinct(StudentEnrollment.student_id)))
+            .select_from(StudentEnrollment)
+            .join(User, User.id == StudentEnrollment.student_id)
+            .join(StudentProfile, StudentProfile.user_id == StudentEnrollment.student_id)
+            .where(
+                StudentEnrollment.class_id == Class.id,
+                User.is_active.is_(True),
+                StudentProfile.school_id.is_not(None),
+            )
         )
+        if session_id is not None:
+            students_count = students_count.where(
+                StudentEnrollment.session_id == session_id
+            )
+        else:
+            students_count = students_count.where(False)
+        students_count = students_count.correlate(Class).scalar_subquery()
 
         subjects_count = (
-            select(func.count(ClassSubject.subject_id))
-            .where(ClassSubject.class_id == ClassTeacher.class_id)
-            .correlate(ClassTeacher)
+            select(func.count(func.distinct(ClassSubject.subject_id)))
+            .where(ClassSubject.class_id == Class.id)
+            .correlate(Class)
             .scalar_subquery()
         )
 
         result = await db.execute(
             select(
-                ClassTeacher.class_id.label("id"),
+                Class.id.label("id"),
                 Class.name,
                 Class.level,
                 students_count.label("students_count"),
                 subjects_count.label("subjects_count"),
             )
-            .join(
-                Class,
-                Class.id == ClassTeacher.class_id,
-            )
+            .join(ClassTeacher, Class.id == ClassTeacher.class_id)
             .where(ClassTeacher.teacher_id == teacher_id)
-            .order_by(func.lower(Class.name))
+            .distinct()
+            .order_by(func.lower(Class.name), Class.id)
         )
 
         return result.mappings().all()

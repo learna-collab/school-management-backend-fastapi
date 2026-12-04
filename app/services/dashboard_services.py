@@ -84,9 +84,15 @@ class DashboardService:
         db,
         user,
     ):
+        session = await self.repo.get_active_session(
+            db,
+            user.school_id,
+        )
+
         classes = await self.repo.get_teacher_classes(
             db,
             user.id,
+            session_id=session.id if session else None,
         )
 
         subject_assignments = await self.repo.get_teacher_subject_assignments(
@@ -107,11 +113,6 @@ class DashboardService:
         lessons_created = await self.repo.count_teacher_lessons(
             db,
             user.id,
-        )
-
-        session = await self.repo.get_active_session(
-            db,
-            user.school_id,
         )
 
         term = await self.repo.get_active_term(
@@ -172,7 +173,12 @@ class DashboardService:
         db,
         user,
     ):
-        rows = await self.repo.get_teacher_classes(db, user.id)
+        session = await self.repo.get_active_session(db, user.school_id)
+        rows = await self.repo.get_teacher_classes(
+            db,
+            user.id,
+            session_id=session.id if session else None,
+        )
 
         return [
             {
