@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.admin_settings_repository import AdminSettingsRepository
 from app.schemas.admin_settings import (
     ChangePasswordRequest,
+    ResultDisplaySettingsUpdateRequest,
     UpdateSchoolSettingsRequest,
 )
 from app.services.cloudinary_service import cloudinary_service
@@ -44,7 +45,7 @@ class AdminSettingsService:
         self,
         db: AsyncSession,
         school_id: UUID,
-        payload: UpdateSchoolSettingsRequest,
+        payload: UpdateSchoolSettingsRequest | ResultDisplaySettingsUpdateRequest,
     ):
         school = await self.repository.get_school(
             db,
@@ -176,4 +177,57 @@ class AdminSettingsService:
         return {
             "message": "School logo uploaded successfully.",
             "logo_url": school.logo_url,
+        }
+
+    async def upload_official_stamp(
+        self,
+        db: AsyncSession,
+        school_id: UUID,
+        file: UploadFile,
+    ):
+        if not file.content_type or file.content_type.lower() not in {
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only PNG, JPEG, and WebP stamp images are allowed.",
+            )
+
+        if file.size is not None and file.size > 5 * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="The school stamp image must be 5 MB or smaller.",
+            )
+
+        school = await self.repository.get_school(db, school_id)
+        if not school:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="School not found.",
+            )
+
+        uploaded = await cloudinary_service.upload_file(
+            file=file,
+            folder="schools/stamps",
+            public_id=str(school_id),
+            resource_type="image",
+        )
+        stamp_url = uploaded.get("url")
+        if not stamp_url:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Stamp storage did not return a secure URL.",
+            )
+
+        school = await self.repository.update_official_stamp(
+            db=db,
+            school=school,
+            stamp_url=stamp_url,
+        )
+        return {
+            "message": "Official school stamp uploaded successfully.",
+            "official_stamp_url": school.official_stamp_url,
         }

@@ -52,30 +52,121 @@ class ResultService:
 
         return "F", "Fail"
 
+    async def _get_current_class_subject_ids(self, db, teacher, class_id):
+        """Return the subject IDs defined by the class's current curriculum.
+
+        Academic Setup's ClassSubject mappings take precedence over legacy
+        teacher-specific assignments. This mirrors the teacher subject list
+        endpoint and prevents stale assignments from being submitted as extra
+        result columns. For older classes without ClassSubject mappings, keep
+        the teacher-assignment fallback for backward compatibility.
+        """
+        class_assignments = await self.assignment_repo.get_class_subjects(
+            db,
+            class_id,
+        )
+
+        source_assignments = class_assignments
+        if not source_assignments:
+            source_assignments = await self.assignment_repo.get_teacher_subjects(
+                db,
+                teacher.id,
+                class_id,
+            )
+
+        unique_subject_ids = {}
+        for assignment in source_assignments:
+            subject = getattr(assignment, "subject", None)
+            if subject is None or subject.school_id != teacher.school_id:
+                continue
+
+            name = (getattr(subject, "name", None) or "").strip()
+            if not name:
+                template_subject = getattr(subject, "template_subject", None)
+                name = (getattr(template_subject, "name", None) or "").strip()
+            if not name:
+                code = (getattr(subject, "code", None) or "").strip()
+                name = f"Subject ({code})" if code else f"Subject ({subject.id})"
+
+            normalized_name = " ".join(name.casefold().split())
+            key = normalized_name or f"subject-id:{subject.id}"
+            # Query order is deterministic; the same first subject ID is
+            # preferred by TeacherService.get_subjects for duplicate names.
+            unique_subject_ids.setdefault(key, subject.id)
+
+        return set(unique_subject_ids.values())
+
+    async def _validate_payload_subjects(self, db, payload, teacher):
+        allowed_subject_ids = await self._get_current_class_subject_ids(
+            db,
+            teacher,
+            payload.class_id,
+        )
+        if not allowed_subject_ids:
+            # Retain existing behavior for an unconfigured legacy class. The
+            # teacher subject API also returns an empty list in this case.
+            return
+
+        submitted_subject_ids = {
+            score.subject_id
+            for student in payload.students
+            for score in student.scores
+        }
+        invalid_subject_ids = submitted_subject_ids - allowed_subject_ids
+        if invalid_subject_ids:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This result contains subjects that are not in the class's "
+                    "current Academic Setup. Reload the result page and enter "
+                    "scores only for the configured class subjects."
+                ),
+            )
+
     async def _save_batch(
         self,
         db,
         payload,
         teacher,
         status: str,
+        existing_batch: ResultBatch | None = None,
     ):
-        active_session = await self.period_repo.get_active_session(
-            db,
-            teacher.school_id,
-        )
+        await self._validate_payload_subjects(db, payload, teacher)
+        batch = existing_batch
 
-        active_term = await self.period_repo.get_active_term(
-            db,
-            teacher.school_id,
-        )
+        if batch is None:
+            active_session = await self.period_repo.get_active_session(
+                db,
+                teacher.school_id,
+            )
 
-        batch = await self.repo.get_current_batch(
-            db=db,
-            school_id=teacher.school_id,
-            class_id=payload.class_id,
-            session_id=active_session.id,
-            term_id=active_term.id,
-        )
+            active_term = await self.period_repo.get_active_term(
+                db,
+                teacher.school_id,
+            )
+
+            if active_session is None or active_term is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="An active academic session and term are required before saving results.",
+                )
+
+            batch = await self.repo.get_current_batch(
+                db=db,
+                school_id=teacher.school_id,
+                class_id=payload.class_id,
+                session_id=active_session.id,
+                term_id=active_term.id,
+            )
+
+        elif (
+            batch.school_id != teacher.school_id
+            or batch.class_id != payload.class_id
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="The result batch does not match the selected class.",
+            )
 
         created = batch is None
 
@@ -120,7 +211,7 @@ class ResultService:
                     total,
                 )
 
-                await self.repo.upsert_record(
+                record = await self.repo.upsert_record(
                     db=db,
                     batch_id=batch.id,
                     school_id=teacher.school_id,
@@ -136,6 +227,20 @@ class ResultService:
                     ca_entered=score.ca_entered,
                     exam_entered=score.exam_entered,
                 )
+
+                # The repository preserves a previously saved CA or exam
+                # value when the request only includes the other component.
+                # Recalculate totals and grades from that merged record.
+                if record.is_entered:
+                    merged_total = record.ca_score + record.exam_score
+                    merged_grade, merged_remark = self.calculate_grade(merged_total)
+                    record.total_score = merged_total
+                    record.grade = merged_grade
+                    record.remark = merged_remark
+                else:
+                    record.total_score = 0
+                    record.grade = "—"
+                    record.remark = None
 
         await self._recalculate_batch(
             db=db,
@@ -182,9 +287,28 @@ class ResultService:
         passed = defaultdict(int)
         failed = defaultdict(int)
 
+        # Ignore duplicate legacy Subject IDs with the same visible name when
+        # calculating totals, averages, and class positions. Keep the original
+        # rows in storage so historical references remain intact.
+        records_by_student = defaultdict(list)
         for record in batch.records:
+            records_by_student[record.student_id].append(record)
+
+        unique_record_ids = {
+            record.id
+            for student_records in records_by_student.values()
+            for record in ResultMapper._unique_subject_records(student_records)
+        }
+
+        for record in batch.records:
+            if record.id not in unique_record_ids:
+                continue
+
             if not (record.ca_entered and record.exam_entered):
                 record.is_entered = False
+                record.total_score = 0
+                record.grade = "—"
+                record.remark = None
                 continue
             record.is_entered = True
 
@@ -1039,10 +1163,16 @@ class ResultService:
                 data=None,
             )
 
+        mapped_result = ResultMapper.student_result(result)
+        show_positions = getattr(result["batch"].school, "show_result_positions", True)
+        mapped_result.show_result_positions = show_positions
+        if not show_positions:
+            mapped_result.position = None
+
         return StudentResultApiResponse(
             published=True,
             message="Result available.",
-            data=ResultMapper.student_result(result),
+            data=mapped_result,
         )
 
     async def get_student_result_for_pdf(
@@ -1122,8 +1252,10 @@ class ResultService:
                 "name": school.name if school else "",
                 "logo": getattr(school, "logo_url", None),
                 "logo_url": getattr(school, "logo_url", None),
+                "official_stamp_url": getattr(school, "official_stamp_url", None),
+                "show_result_positions": getattr(school, "show_result_positions", True),
                 "address": getattr(school, "address", ""),
-                "phone": getattr(school, "phone_number", ""),
+                "phone": getattr(school, "phone", ""),
                 "email": getattr(school, "email", ""),
                 "website": getattr(school, "website", ""),
             },
@@ -1139,6 +1271,7 @@ class ResultService:
                 ),
                 "passport": getattr(user, "avatar_url", None),
                 "class_name": batch.school_class.name if batch.school_class else "",
+                "class_id": batch.class_id,
             },
             "session": batch.session.name if batch.session else "",
             "term": batch.term.name if batch.term else "",
@@ -1152,17 +1285,28 @@ class ResultService:
                 "principal_comment": response.principal_comment,
             },
             "result_date": batch.published_at or batch.created_at,
-            "class_statistics": {
-                "class_size": meta["total_students"],
-                "highest_average": meta["highest_average"],
-                "lowest_average": meta["lowest_average"],
-                "class_average": meta["class_average"],
-            },
+            "class_statistics": ResultMapper.class_statistics(meta["batch"]),
             "staff": {
                 "class_teacher": class_teacher_name,
                 "principal": principal_name,
             },
-            "subjects": [
+            "subjects": self._unique_pdf_subjects(response.subjects),
+        }
+
+    @staticmethod
+    def _unique_pdf_subjects(subjects):
+        """Return one printable row for each normalized subject name."""
+        seen_names = set()
+        output = []
+        for subject in subjects:
+            subject_name = str(subject.subject_name or "").strip()
+            normalized_name = " ".join(subject_name.casefold().split())
+            if normalized_name and normalized_name in seen_names:
+                continue
+            if normalized_name:
+                seen_names.add(normalized_name)
+
+            output.append(
                 {
                     "subject_name": subject.subject_name,
                     "ca_score": subject.ca_score,
@@ -1172,9 +1316,8 @@ class ResultService:
                     "remark": subject.remark,
                     "teacher_comment": subject.teacher_comment,
                 }
-                for subject in response.subjects
-            ],
-        }
+            )
+        return output
 
     async def get_approval_history(
         self,
@@ -1210,18 +1353,6 @@ class ResultService:
         payload,
         teacher,
     ):
-        can_manage = await self.assignment_repo.teacher_has_class_access(
-            db,
-            teacher.id,
-            payload.class_id,
-        )
-
-        if not can_manage:
-            raise HTTPException(
-                status_code=403,
-                detail="You are not assigned to this class.",
-            )
-
         batch = await self.repo.get_batch(
             db=db,
             batch_id=batch_id,
@@ -1232,6 +1363,24 @@ class ResultService:
             raise HTTPException(
                 status_code=404,
                 detail="Result batch not found.",
+            )
+
+        if payload.class_id != batch.class_id:
+            raise HTTPException(
+                status_code=400,
+                detail="The selected class does not match this result batch.",
+            )
+
+        can_manage = await self.assignment_repo.teacher_has_class_access(
+            db,
+            teacher.id,
+            batch.class_id,
+        )
+
+        if not can_manage:
+            raise HTTPException(
+                status_code=403,
+                detail="You are not assigned to this class.",
             )
 
         if batch.status not in (
@@ -1246,11 +1395,16 @@ class ResultService:
         committed = False
 
         try:
+            # Keep rejected batches in REJECTED state after saving edits so
+            # the explicit resubmit endpoint can validate and record the
+            # resubmission. Ordinary drafts remain drafts.
+            update_status = "REJECTED" if batch.status == "REJECTED" else "DRAFT"
             updated_batch, _ = await self._save_batch(
                 db=db,
                 payload=payload,
                 teacher=teacher,
-                status="DRAFT",
+                status=update_status,
+                existing_batch=batch,
             )
 
             await self.repo.commit(db)

@@ -1,3 +1,6 @@
+from sqlalchemy import select
+
+from app.models.school import School
 from app.models.user import User
 from app.repositories.dashboard_repository import (
     DashboardRepository,
@@ -37,6 +40,12 @@ class DashboardService:
             user.id,
         )
 
+        show_result_positions = await db.scalar(
+            select(School.show_result_positions).where(School.id == user.school_id)
+        )
+        if show_result_positions is None:
+            show_result_positions = True
+
         total = attendance["present"] + attendance["absent"] + attendance["late"]
 
         rate = (
@@ -72,7 +81,12 @@ class DashboardService:
                 "attendance_rate": rate,
             },
             "average_score": (summary.average_score if summary else 0),
-            "position": (summary.position if summary else None),
+            "position": (
+                summary.position
+                if summary and show_result_positions
+                else None
+            ),
+            "show_result_positions": show_result_positions,
         }
 
     # ==========================================

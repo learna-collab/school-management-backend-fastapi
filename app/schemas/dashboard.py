@@ -21,6 +21,7 @@ class StudentDashboardResponse(BaseModel):
 
     average_score: float
     position: int | None
+    show_result_positions: bool = True
 
     recent_lessons: list[dict]
 

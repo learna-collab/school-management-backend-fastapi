@@ -60,6 +60,17 @@ class AdminSettingsRepository:
 
         return school
 
+    @staticmethod
+    async def update_official_stamp(
+        db: AsyncSession,
+        school: School,
+        stamp_url: str,
+    ) -> School:
+        school.official_stamp_url = stamp_url
+        await db.commit()
+        await db.refresh(school)
+        return school
+
     # =====================================================
     # USER
     # =====================================================

@@ -6,6 +6,7 @@ from app.core.deps import DBSession, RequireSchoolAdmin
 from app.schemas.admin_settings import (
     AdminProfileUpdateRequest,
     ChangePasswordRequest,
+    ResultDisplaySettingsUpdateRequest,
     SchoolSettingsResponse,
     UpdateSchoolSettingsRequest,
 )
@@ -49,6 +50,22 @@ async def get_school_settings(
 )
 async def update_school_settings(
     payload: UpdateSchoolSettingsRequest,
+    db: DBSession,
+    current_user: RequireSchoolAdmin,
+):
+    return await service.update_settings(
+        db=db,
+        school_id=current_user.school_id,
+        payload=payload,
+    )
+
+
+@router.put(
+    "/result-display",
+    response_model=SchoolSettingsResponse,
+)
+async def update_result_display_settings(
+    payload: ResultDisplaySettingsUpdateRequest,
     db: DBSession,
     current_user: RequireSchoolAdmin,
 ):
@@ -107,6 +124,20 @@ async def upload_logo(
         db=db,
         school_id=current_user.school_id,
         file=logo,
+    )
+
+
+@router.post("/stamp")
+async def upload_official_stamp(
+    db: DBSession,
+    current_user: RequireSchoolAdmin,
+    stamp: Annotated[UploadFile, File()],
+):
+    """Upload or replace the official stamp printed on student report cards."""
+    return await service.upload_official_stamp(
+        db=db,
+        school_id=current_user.school_id,
+        file=stamp,
     )
 
 

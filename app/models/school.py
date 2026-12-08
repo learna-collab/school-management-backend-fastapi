@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Integer, String, Text
+from sqlalchemy import Boolean, Integer, String, Text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin
@@ -55,6 +55,22 @@ class School(Base, UUIDMixin, TimestampMixin):
     logo_url: Mapped[str | None] = mapped_column(
         String(500),
         nullable=True,
+    )
+
+    # Official stamp used on downloadable student report cards.
+    official_stamp_url: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+    )
+
+    # Schools can choose whether student report cards expose class positions.
+    # Keep this enabled by default so existing schools retain their current
+    # report-card behaviour after the migration.
+    show_result_positions: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=true(),
+        nullable=False,
     )
 
     address: Mapped[str | None] = mapped_column(

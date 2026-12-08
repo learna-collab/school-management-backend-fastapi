@@ -96,6 +96,17 @@ async def download_report_card(
         term_id=term_id,
     )
 
+    # Do not print an empty attendance section for terms in which the class
+    # has no attendance sheets at all.  This checks the class, not just this
+    # student's records, so a school that did take attendance is represented.
+    result["attendance_recorded"] = await attendance_service.has_class_attendance(
+        db=db,
+        school_id=user.school_id,
+        class_id=result["student"]["class_id"],
+        session_id=session_id,
+        term_id=term_id,
+    )
+
     pdf = report_card_service.generate(
         student=user,
         result=result,

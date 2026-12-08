@@ -24,6 +24,8 @@ class SchoolSettingsResponse(BaseModel):
     whatsapp_number: str | None = None
 
     logo_url: str | None = None
+    official_stamp_url: str | None = None
+    show_result_positions: bool = True
 
     subscription_plan: str
     code: str
@@ -50,6 +52,16 @@ class UpdateSchoolSettingsRequest(BaseModel):
     contact_person: str | None = Field(default=None, max_length=255)
 
     whatsapp_number: str | None = Field(default=None, max_length=50)
+
+    # Optional on the general settings form; the dedicated result-display
+    # endpoint allows this preference to be changed independently.
+    show_result_positions: bool | None = None
+
+
+class ResultDisplaySettingsUpdateRequest(BaseModel):
+    """School-level display preferences for published student results."""
+
+    show_result_positions: bool
 
 
 # =====================================================

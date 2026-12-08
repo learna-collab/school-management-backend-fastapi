@@ -269,10 +269,10 @@ class ReportCardService:
 
         self.body_style = ParagraphStyle(
             "ReportBody",
-            fontName=self.FONT,
-            fontSize=7.2,
-            leading=8.4,
-            textColor=self.TEXT,
+            fontName=self.FONT_BOLD,
+            fontSize=8.2,
+            leading=9.7,
+            textColor=self.TEXT_DARK,
             alignment=TA_LEFT,
             spaceBefore=0,
             spaceAfter=0,
@@ -284,10 +284,10 @@ class ReportCardService:
 
         self.small_style = ParagraphStyle(
             "ReportSmall",
-            fontName=self.FONT,
-            fontSize=6.7,
-            leading=7.7,
-            textColor=self.TEXT,
+            fontName=self.FONT_BOLD,
+            fontSize=8.0,
+            leading=9.5,
+            textColor=self.TEXT_DARK,
             alignment=TA_LEFT,
             spaceBefore=0,
             spaceAfter=0,
@@ -299,10 +299,10 @@ class ReportCardService:
 
         self.center_style = ParagraphStyle(
             "ReportCenter",
-            fontName=self.FONT,
-            fontSize=7,
-            leading=8,
-            textColor=self.TEXT,
+            fontName=self.FONT_BOLD,
+            fontSize=8.1,
+            leading=9.5,
+            textColor=self.TEXT_DARK,
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -315,8 +315,8 @@ class ReportCardService:
         self.school_name_style = ParagraphStyle(
             "SchoolName",
             fontName=self.FONT_BOLD,
-            fontSize=13,
-            leading=14.5,
+            fontSize=17,
+            leading=19,
             textColor=self.WHITE,
             alignment=TA_CENTER,
             spaceBefore=0,
@@ -330,9 +330,9 @@ class ReportCardService:
         self.school_detail_style = ParagraphStyle(
             "SchoolDetail",
             fontName=self.FONT,
-            fontSize=6.5,
-            leading=7.5,
-            textColor=self.TEXT,
+            fontSize=7.6,
+            leading=9.0,
+            textColor=colors.HexColor("#EAF2FF"),
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -345,9 +345,9 @@ class ReportCardService:
         self.report_title_style = ParagraphStyle(
             "ReportTitle",
             fontName=self.FONT_BOLD,
-            fontSize=8.7,
-            leading=9.8,
-            textColor=self.HEADING,
+            fontSize=10.5,
+            leading=12,
+            textColor=self.WHITE,
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -360,9 +360,9 @@ class ReportCardService:
         self.section_style = ParagraphStyle(
             "SectionTitle",
             fontName=self.FONT_BOLD,
-            fontSize=7.3,
-            leading=8.2,
-            textColor=self.BRAND_BLUE,
+            fontSize=9.0,
+            leading=10.5,
+            textColor=self.WHITE,
             alignment=TA_LEFT,
             spaceBefore=0,
             spaceAfter=0,
@@ -375,9 +375,9 @@ class ReportCardService:
         self.table_header_style = ParagraphStyle(
             "TableHeader",
             fontName=self.FONT_BOLD,
-            fontSize=6.2,
-            leading=7,
-            textColor=self.TEXT_DARK,
+            fontSize=8.0,
+            leading=9.2,
+            textColor=self.HEADING,
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -395,10 +395,10 @@ class ReportCardService:
 
         self.table_body_style = ParagraphStyle(
             "TableBody",
-            fontName=self.FONT,
-            fontSize=6.5,
-            leading=7.4,
-            textColor=self.TEXT,
+            fontName=self.FONT_BOLD,
+            fontSize=8.0,
+            leading=9.5,
+            textColor=self.TEXT_DARK,
             alignment=TA_LEFT,
             spaceBefore=0,
             spaceAfter=0,
@@ -410,10 +410,10 @@ class ReportCardService:
 
         self.table_body_center_style = ParagraphStyle(
             "TableBodyCenter",
-            fontName=self.FONT,
-            fontSize=6.5,
-            leading=7.4,
-            textColor=self.TEXT,
+            fontName=self.FONT_BOLD,
+            fontSize=8.0,
+            leading=9.5,
+            textColor=self.TEXT_DARK,
             alignment=TA_CENTER,
             spaceBefore=0,
             spaceAfter=0,
@@ -463,6 +463,7 @@ class ReportCardService:
         result_date = result_data.get("result_date")
         summary.setdefault("principal_comment", result_data.get("summary", {}).get("principal_comment"))
         student_info["result_date"] = result_date
+        show_positions = bool(school.get("show_result_positions", True))
 
         subjects = result_data.get("subjects") or []
 
@@ -531,6 +532,7 @@ class ReportCardService:
                 student=student_info,
                 summary=summary,
                 class_statistics=class_statistics,
+                show_positions=show_positions,
             )
         )
 
@@ -568,23 +570,20 @@ class ReportCardService:
         # ATTENDANCE
         # =====================================================================
 
-        story.append(self._section_heading("ATTENDANCE"))
-
-        story.append(
-            Spacer(
-                1,
-                self.INNER_SPACING,
+        attendance_recorded = result_data.get("attendance_recorded")
+        if attendance_recorded is None:
+            attendance_data = self._normalise_mapping(attendance)
+            attendance_recorded = bool(
+                attendance_data.get("records")
+                or attendance_data.get("total_school_days")
+                or attendance_data.get("total_days")
             )
-        )
 
-        story.append(self._build_attendance_section(attendance))
-
-        story.append(
-            Spacer(
-                1,
-                self.SECTION_SPACING,
-            )
-        )
+        if attendance_recorded:
+            story.append(self._section_heading("ATTENDANCE"))
+            story.append(Spacer(1, self.INNER_SPACING))
+            story.append(self._build_attendance_section(attendance))
+            story.append(Spacer(1, self.SECTION_SPACING))
 
         # =====================================================================
         # STAFF / CLASS SUMMARY
@@ -638,6 +637,13 @@ class ReportCardService:
         )
 
         story.append(self._build_grading_key())
+
+        # Append the school's official stamp after the grading key.
+        stamp_url = school.get("official_stamp_url")
+        stamp_data = self._download_image_data(stamp_url) if stamp_url else None
+        if stamp_data:
+            story.append(Spacer(1, self.SECTION_SPACING))
+            story.append(self._build_official_stamp(stamp_data))
 
         # =====================================================================
         # BUILD PDF
@@ -790,6 +796,12 @@ class ReportCardService:
         center_cell.setStyle(
             TableStyle(
                 [
+                    (
+                        "BACKGROUND",
+                        (0, 0),
+                        (-1, -1),
+                        self.HEADING,
+                    ),
                     (
                         "VALIGN",
                         (0, 0),
@@ -967,13 +979,13 @@ class ReportCardService:
                         "BACKGROUND",
                         (0, 0),
                         (-1, -1),
-                        self.LIGHT_GREY,
+                        self.HEADING,
                     ),
                     (
                         "LEFTPADDING",
                         (0, 0),
                         (-1, -1),
-                        1.5 * mm,
+                        2.5 * mm,
                     ),
                     (
                         "RIGHTPADDING",
@@ -1008,6 +1020,7 @@ class ReportCardService:
         student: dict[str, Any],
         summary: dict[str, Any],
         class_statistics: dict[str, Any],
+        show_positions: bool = True,
     ) -> Table:
         first_name = student.get("first_name") or ""
 
@@ -1041,66 +1054,44 @@ class ReportCardService:
 
         rows = [
             [
-                self._label_value(
-                    "PUPIL NAME",
-                    full_name,
-                ),
-                self._label_value(
-                    "STUDENT ID",
-                    admission_number,
-                ),
+                self._label_value("PUPIL NAME", full_name),
+                self._label_value("STUDENT ID", admission_number),
             ],
             [
-                self._label_value(
-                    "CLASS",
-                    class_name,
-                ),
-                self._label_value(
-                    "NO. OF SUBJECTS",
-                    subjects_offered,
-                ),
+                self._label_value("CLASS", class_name),
+                self._label_value("NO. OF SUBJECTS", subjects_offered),
             ],
             [
-                self._label_value(
-                    "TERM AVERAGE",
-                    self._format_number(average),
-                ),
-                self._label_value(
-                    "FINAL AVERAGE",
-                    self._format_number(average),
-                ),
-            ],
-            [
-                self._label_value(
-                    "POSITION",
-                    position,
-                ),
-                self._label_value(
-                    "CLASS AVERAGE",
-                    self._format_number(class_average),
-                ),
-            ],
-            [
-                self._label_value(
-                    "TOTAL SCORE",
-                    self._format_number(total_score),
-                ),
-                self._label_value(
-                    "CLASS SIZE",
-                    class_size,
-                ),
-            ],
-            [
-                self._label_value(
-                    "RESULT DATE",
-                    self._format_date(student.get("result_date")),
-                ),
-                self._label_value(
-                    "ACADEMIC PERIOD",
-                    " ".join(part for part in [student.get("session_name"), student.get("term_name")] if part) or "See report heading",
-                ),
+                self._label_value("TERM AVERAGE", self._format_number(average)),
+                self._label_value("FINAL AVERAGE", self._format_number(average)),
             ],
         ]
+
+        if show_positions:
+            rows.append([
+                self._label_value("POSITION", position),
+                self._label_value("CLASS AVERAGE", self._format_number(class_average)),
+            ])
+        else:
+            rows.append([
+                self._label_value("CLASS AVERAGE", self._format_number(class_average)),
+                self._label_value("CLASS SIZE", class_size),
+            ])
+
+        rows.append([
+            self._label_value("TOTAL SCORE", self._format_number(total_score)),
+            self._label_value("RESULT DATE", self._format_date(student.get("result_date"))),
+        ])
+        rows.append([
+            self._label_value(
+                "ACADEMIC PERIOD",
+                " ".join(
+                    part for part in [student.get("session_name"), student.get("term_name")]
+                    if part
+                ) or "See report heading",
+            ),
+            self._label_value("CLASS SIZE", class_size) if show_positions else Paragraph("", self.small_style),
+        ])
 
         table = Table(
             rows,
@@ -1110,57 +1101,51 @@ class ReportCardService:
             ],
         )
 
-        table.setStyle(
-            TableStyle(
-                [
-                    (
-                        "BOX",
-                        (0, 0),
-                        (-1, -1),
-                        0.55,
-                        self.GRID_DARK,
-                    ),
-                    (
-                        "INNERGRID",
-                        (0, 0),
-                        (-1, -1),
-                        0.4,
-                        self.GRID,
-                    ),
-                    (
-                        "VALIGN",
-                        (0, 0),
-                        (-1, -1),
-                        "MIDDLE",
-                    ),
-                    (
-                        "LEFTPADDING",
-                        (0, 0),
-                        (-1, -1),
-                        1.7 * mm,
-                    ),
-                    (
-                        "RIGHTPADDING",
-                        (0, 0),
-                        (-1, -1),
-                        1.7 * mm,
-                    ),
-                    (
-                        "TOPPADDING",
-                        (0, 0),
-                        (-1, -1),
-                        1.15 * mm,
-                    ),
-                    (
-                        "BOTTOMPADDING",
-                        (0, 0),
-                        (-1, -1),
-                        1.15 * mm,
-                    ),
-                ]
-            )
-        )
+        student_info_style = [
+            ("BOX", (0, 0), (-1, -1), 0.55, self.GRID_DARK),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, self.GRID),
+            ("ROWBACKGROUNDS", (0, 0), (-1, -1), [self.WHITE, self.LIGHT_GREY]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 1.7 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 1.7 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 1.15 * mm),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1.15 * mm),
+        ]
+        if not show_positions:
+            # Let the academic-period value use the full row when the
+            # position/class-size slot is intentionally omitted.
+            student_info_style.append(("SPAN", (0, 5), (1, 5)))
 
+        table.setStyle(TableStyle(student_info_style))
+
+        return table
+
+    def _build_official_stamp(self, stamp_data: bytes) -> Table:
+        """Render the configured school stamp as a compact report-card footer item."""
+        image = ProfessionalImageBox(
+            image_data=stamp_data,
+            width=30 * mm,
+            height=22 * mm,
+            placeholder_title="OFFICIAL STAMP",
+            placeholder_subtitle="School stamp",
+        )
+        label = Paragraph("OFFICIAL SCHOOL STAMP", self.table_header_style)
+        table = Table(
+            [[label, image]],
+            colWidths=[self.CONTENT_WIDTH - 38 * mm, 38 * mm],
+            rowHeights=[25 * mm],
+        )
+        table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.6, self.GRID_DARK),
+            ("INNERGRID", (0, 0), (-1, -1), 0.35, self.GRID),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EEF5FC")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 2 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 1 * mm),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1 * mm),
+        ]))
         return table
 
     # =========================================================================
@@ -1243,13 +1228,13 @@ class ReportCardService:
                         "BACKGROUND",
                         (0, 0),
                         (-1, -1),
-                        self.MEDIUM_GREY,
+                        self.HEADING,
                     ),
                     (
                         "LEFTPADDING",
                         (0, 0),
                         (-1, -1),
-                        1.7 * mm,
+                        2.0 * mm,
                     ),
                     (
                         "RIGHTPADDING",

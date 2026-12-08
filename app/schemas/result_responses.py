@@ -187,6 +187,7 @@ class StudentResultResponse(BaseModel):
     average_score: float
 
     position: int | None
+    show_result_positions: bool = True
 
     passed_subjects: int
 

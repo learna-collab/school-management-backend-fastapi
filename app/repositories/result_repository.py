@@ -95,7 +95,7 @@ class ResultRepository:
         result = await db.execute(
             select(ResultBatch)
             .options(
-                selectinload(ResultBatch.records),
+                selectinload(ResultBatch.records).selectinload(ResultRecord.subject),
                 selectinload(ResultBatch.summaries),
                 selectinload(ResultBatch.approvals),
             )
@@ -204,7 +204,9 @@ class ResultRepository:
         student_id: UUID,
     ) -> ResultSummary | None:
         result = await db.execute(
-            select(ResultSummary).where(
+            select(ResultSummary)
+            .options(selectinload(ResultSummary.student))
+            .where(
                 and_(
                     ResultSummary.batch_id == batch_id,
                     ResultSummary.student_id == student_id,
@@ -263,6 +265,8 @@ class ResultRepository:
                     ResultSummary.student_id == student_id,
                 )
             )
+            .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+            .limit(1)
         )
 
         return result.scalar_one_or_none()
@@ -329,9 +333,11 @@ class ResultRepository:
                 ResultBatch.session_id == session_id,
                 ResultBatch.term_id == term_id,
             )
+            .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+            .limit(1)
         )
 
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def result_exists(
         self,
@@ -377,9 +383,11 @@ class ResultRepository:
                     ResultBatch.term_id == term_id,
                 )
             )
+            .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+            .limit(1)
         )
 
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def get_student_published_result(
         self,
@@ -397,6 +405,10 @@ class ResultRepository:
                 selectinload(ResultBatch.term),
                 selectinload(ResultBatch.school_class),
                 selectinload(ResultBatch.school),
+                # The student mapper calculates de-duplicated class positions.
+                # Load all batch records and their subjects up front so async
+                # sessions never trigger an implicit lazy-load.
+                selectinload(ResultBatch.records).selectinload(ResultRecord.subject),
             )
             .where(
                 and_(
@@ -617,18 +629,27 @@ class ResultRepository:
         )
 
         if record:
-            # An untouched assessment cell must not erase a score already
-            # recorded by a teacher or imported from a CBT examination.
-            if not (record.is_entered and not ca_entered and not exam_entered):
+            # A false entered flag means that component was not included in
+            # this save. Preserve its last saved value instead of replacing it
+            # with the request's empty/default score.
+            if ca_entered:
                 record.ca_score = ca_score
+                record.ca_entered = True
+
+            if exam_entered:
                 record.exam_score = exam_score
-                record.total_score = total_score
-                record.grade = grade
-                record.remark = remark
+                record.exam_entered = True
+
+            if teacher_comment is not None:
                 record.teacher_comment = teacher_comment
-                record.ca_entered = ca_entered
-                record.exam_entered = exam_entered
-                record.is_entered = ca_entered and exam_entered
+
+            record.is_entered = record.ca_entered and record.exam_entered
+            record.total_score = (
+                record.ca_score + record.exam_score if record.is_entered else 0
+            )
+            if not record.is_entered:
+                record.grade = "—"
+                record.remark = None
 
         else:
             record = ResultRecord(
@@ -636,11 +657,11 @@ class ResultRepository:
                 batch_id=batch_id,
                 student_id=student_id,
                 subject_id=subject_id,
-                ca_score=ca_score,
-                exam_score=exam_score,
-                total_score=total_score,
-                grade=grade,
-                remark=remark,
+                ca_score=ca_score if ca_entered else 0,
+                exam_score=exam_score if exam_entered else 0,
+                total_score=total_score if ca_entered and exam_entered else 0,
+                grade=grade if ca_entered and exam_entered else "—",
+                remark=remark if ca_entered and exam_entered else None,
                 teacher_comment=teacher_comment,
                 is_entered=ca_entered and exam_entered,
                 ca_entered=ca_entered,
@@ -699,9 +720,11 @@ class ResultRepository:
                     ResultBatch.term_id == term_id,
                 )
             )
+            .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+            .limit(1)
         )
 
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def get_school_batches(
         self,

@@ -170,6 +170,30 @@ class AttendanceRepository:
 
         return result.scalars().all()
 
+    async def has_class_attendance(
+        self,
+        db: AsyncSession,
+        school_id,
+        class_id,
+        session_id,
+        term_id,
+    ) -> bool:
+        """Return whether at least one attendance entry was saved for the class term."""
+        result = await db.execute(
+            select(AttendanceSheet.id)
+            .where(
+                and_(
+                    AttendanceSheet.school_id == school_id,
+                    AttendanceSheet.class_id == class_id,
+                    AttendanceSheet.session_id == session_id,
+                    AttendanceSheet.term_id == term_id,
+                    AttendanceSheet.records.any(),
+                )
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
     async def get_student_term_summary(
         self,
         db: AsyncSession,

@@ -121,6 +121,7 @@ class TeacherAssignmentRepository:
     ):
         result = await db.execute(
             select(TeacherClassSubject)
+            .join(Subject, Subject.id == TeacherClassSubject.subject_id)
             .where(
                 TeacherClassSubject.teacher_id == teacher_id,
                 TeacherClassSubject.class_id == class_id,
@@ -130,6 +131,7 @@ class TeacherAssignmentRepository:
                     Subject.template_subject
                 )
             )
+            .order_by(func.lower(Subject.name), Subject.id)
         )
 
         return result.scalars().all()

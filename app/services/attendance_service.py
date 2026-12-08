@@ -202,6 +202,22 @@ class AttendanceService:
             records,
         )
 
+    async def has_class_attendance(
+        self,
+        db,
+        school_id,
+        class_id,
+        session_id,
+        term_id,
+    ) -> bool:
+        return await self.repo.has_class_attendance(
+            db=db,
+            school_id=school_id,
+            class_id=class_id,
+            session_id=session_id,
+            term_id=term_id,
+        )
+
     async def get_analytics(
         self,
         db,
