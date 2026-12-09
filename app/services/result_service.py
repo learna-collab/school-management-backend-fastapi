@@ -203,34 +203,56 @@ class ResultService:
                 batch,
             )
 
+        # Load this batch's existing records once, then reconcile the complete
+        # student/subject grid in memory. The previous implementation performed
+        # one SELECT and one flush for every student-subject pair; larger classes
+        # could therefore require hundreds of serial database round trips for a
+        # single Update Draft action.
+        existing_records = await self.repo.get_batch_records(db, batch.id)
+        records_by_key = {
+            (record.student_id, record.subject_id): record
+            for record in existing_records
+        }
+        new_records: list[ResultRecord] = []
+
         for student in payload.students:
             for score in student.scores:
-                total = score.ca_score + score.exam_score
+                key = (student.student_id, score.subject_id)
+                record = records_by_key.get(key)
 
-                grade, remark = self.calculate_grade(
-                    total,
-                )
+                if record is None:
+                    record = ResultRecord(
+                        school_id=teacher.school_id,
+                        batch_id=batch.id,
+                        student_id=student.student_id,
+                        subject_id=score.subject_id,
+                        ca_score=score.ca_score if score.ca_entered else 0,
+                        exam_score=score.exam_score if score.exam_entered else 0,
+                        total_score=0,
+                        grade="—",
+                        remark=None,
+                        teacher_comment=score.teacher_comment,
+                        is_entered=False,
+                        ca_entered=bool(score.ca_entered),
+                        exam_entered=bool(score.exam_entered),
+                    )
+                    new_records.append(record)
+                    records_by_key[key] = record
+                else:
+                    # Preserve any component not included in this save. This is
+                    # important when CA and examination scores are saved in
+                    # separate sessions or when an older client submits a
+                    # partial record.
+                    if score.ca_entered:
+                        record.ca_score = score.ca_score
+                        record.ca_entered = True
+                    if score.exam_entered:
+                        record.exam_score = score.exam_score
+                        record.exam_entered = True
+                    if score.teacher_comment is not None:
+                        record.teacher_comment = score.teacher_comment
 
-                record = await self.repo.upsert_record(
-                    db=db,
-                    batch_id=batch.id,
-                    school_id=teacher.school_id,
-                    student_id=student.student_id,
-                    subject_id=score.subject_id,
-                    ca_score=score.ca_score,
-                    exam_score=score.exam_score,
-                    total_score=total,
-                    grade=grade,
-                    remark=remark,
-                    teacher_comment=score.teacher_comment,
-                    is_entered=score.ca_entered and score.exam_entered,
-                    ca_entered=score.ca_entered,
-                    exam_entered=score.exam_entered,
-                )
-
-                # The repository preserves a previously saved CA or exam
-                # value when the request only includes the other component.
-                # Recalculate totals and grades from that merged record.
+                record.is_entered = bool(record.ca_entered and record.exam_entered)
                 if record.is_entered:
                     merged_total = record.ca_score + record.exam_score
                     merged_grade, merged_remark = self.calculate_grade(merged_total)
@@ -241,6 +263,13 @@ class ResultService:
                     record.total_score = 0
                     record.grade = "—"
                     record.remark = None
+
+        if new_records:
+            db.add_all(new_records)
+        # Flush all new and modified result rows together rather than flushing
+        # once per individual cell. The enclosing save_draft/update_results
+        # transaction commits the whole batch atomically.
+        await db.flush()
 
         await self._recalculate_batch(
             db=db,
@@ -340,6 +369,7 @@ class ResultService:
             session_id=batch.session_id,
             term_id=batch.term_id,
         )
+        new_summaries: list[ResultSummary] = []
         for student_profile in class_students:
             student_id = student_profile.user_id
             if student_id not in summaries:
@@ -354,8 +384,8 @@ class ResultService:
                     failed_subjects=0,
                     position=None,
                 )
-                await self.repo.save_summary(db, summary)
                 summaries[student_id] = summary
+                new_summaries.append(summary)
 
         for student_id, summary in summaries.items():
             if student_id not in totals:
@@ -365,7 +395,6 @@ class ResultService:
                 summary.passed_subjects = 0
                 summary.failed_subjects = 0
                 summary.position = None
-                await self.repo.save_summary(db, summary)
 
         for student_id in totals:
             average = round(
@@ -375,34 +404,27 @@ class ResultService:
 
             if student_id in summaries:
                 summary = summaries[student_id]
-
-                summary.total_score = totals[student_id]
-                summary.average_score = average
-                summary.subjects_offered = subject_count[student_id]
-                summary.passed_subjects = passed[student_id]
-                summary.failed_subjects = failed[student_id]
-                summary.position = positions[student_id]
-
-                await self.repo.save_summary(
-                    db,
-                    summary,
-                )
-
             else:
-                await self.repo.save_summary(
-                    db,
-                    ResultSummary(
-                        school_id=batch.school_id,
-                        batch_id=batch.id,
-                        student_id=student_id,
-                        total_score=totals[student_id],
-                        average_score=average,
-                        subjects_offered=subject_count[student_id],
-                        passed_subjects=passed[student_id],
-                        failed_subjects=failed[student_id],
-                        position=positions[student_id],
-                    ),
+                summary = ResultSummary(
+                    school_id=batch.school_id,
+                    batch_id=batch.id,
+                    student_id=student_id,
                 )
+                summaries[student_id] = summary
+                new_summaries.append(summary)
+
+            summary.total_score = totals[student_id]
+            summary.average_score = average
+            summary.subjects_offered = subject_count[student_id]
+            summary.passed_subjects = passed[student_id]
+            summary.failed_subjects = failed[student_id]
+            summary.position = positions[student_id]
+
+        if new_summaries:
+            db.add_all(new_summaries)
+        # Summaries are persisted in one flush for the same reason as result
+        # records: larger class grids must not cause a serial flush per student.
+        await db.flush()
 
     def generate_positions(
         self,
