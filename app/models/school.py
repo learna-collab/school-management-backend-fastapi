@@ -73,6 +73,15 @@ class School(Base, UUIDMixin, TimestampMixin):
         nullable=False,
     )
 
+    # Result score allocation is expressed as Exam:CA. The current application
+    # default is 60:40, so existing schools retain their current score limits.
+    result_score_ratio: Mapped[str] = mapped_column(
+        String(5),
+        default="60:40",
+        server_default="60:40",
+        nullable=False,
+    )
+
     address: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,

@@ -466,6 +466,11 @@ class ReportCardService:
         show_positions = bool(school.get("show_result_positions", True))
 
         subjects = result_data.get("subjects") or []
+        score_ratio = str(result_data.get("score_ratio") or "60:40")
+        try:
+            exam_max_score, ca_max_score = (float(part) for part in score_ratio.split(":"))
+        except (TypeError, ValueError):
+            exam_max_score, ca_max_score = 60.0, 40.0
 
         # =====================================================================
         # PDF
@@ -556,7 +561,7 @@ class ReportCardService:
             )
         )
 
-        story.append(self._build_subject_table(subjects))
+        story.append(self._build_subject_table(subjects, ca_max_score, exam_max_score))
 
         # More breathing room after the large results table.
         story.append(
@@ -1267,6 +1272,8 @@ class ReportCardService:
     def _build_subject_table(
         self,
         subjects: list[Any],
+        ca_max_score: float = 40.0,
+        exam_max_score: float = 60.0,
     ) -> Table:
         header = [
             Paragraph(
@@ -1274,11 +1281,11 @@ class ReportCardService:
                 self.subject_table_header_style,
             ),
             Paragraph(
-                "CA",
+                f"CA / {self._format_number(ca_max_score)}",
                 self.subject_table_header_style,
             ),
             Paragraph(
-                "EXAM",
+                f"EXAM / {self._format_number(exam_max_score)}",
                 self.subject_table_header_style,
             ),
             Paragraph(

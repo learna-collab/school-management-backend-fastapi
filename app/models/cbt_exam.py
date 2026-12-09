@@ -217,8 +217,10 @@ class CBTExam(
 
     __table_args__ = (
         CheckConstraint(
-            "(assessment_type = 'CA' AND assessment_number IS NOT NULL AND contribution_marks BETWEEN 1 AND 40) "
-            "OR (assessment_type = 'EXAM' AND assessment_number IS NULL AND contribution_marks = 60)",
+            "(is_result_assessment = FALSE AND contribution_marks BETWEEN 0 AND 100) "
+            "OR (is_result_assessment = TRUE AND ("
+            "(assessment_type = 'CA' AND assessment_number IS NOT NULL AND contribution_marks BETWEEN 1 AND 100) "
+            "OR (assessment_type = 'EXAM' AND assessment_number IS NULL AND contribution_marks BETWEEN 1 AND 100)))",
             name="ck_cbt_exam_assessment_allocation",
         ),
         CheckConstraint("max_attempts >= 1", name="ck_cbt_exam_max_attempts_positive"),

@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -26,6 +27,7 @@ class SchoolSettingsResponse(BaseModel):
     logo_url: str | None = None
     official_stamp_url: str | None = None
     show_result_positions: bool = True
+    result_score_ratio: Literal["60:40", "50:50", "70:30"] = "60:40"
 
     subscription_plan: str
     code: str
@@ -62,6 +64,12 @@ class ResultDisplaySettingsUpdateRequest(BaseModel):
     """School-level display preferences for published student results."""
 
     show_result_positions: bool
+
+
+class ResultScoreRatioUpdateRequest(BaseModel):
+    """School-level result allocation, represented as Exam:CA."""
+
+    result_score_ratio: Literal["60:40", "50:50", "70:30"]
 
 
 # =====================================================

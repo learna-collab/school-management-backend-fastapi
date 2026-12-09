@@ -81,6 +81,15 @@ async def get_class_attendance(
 # =====================================================
 
 
+@router.get("/results/score-settings")
+async def get_result_score_settings(
+    db: DBSession,
+    teacher: RequireTeacher,
+):
+    """Return the current school's Exam:CA score limits for new result batches."""
+    return await result_service.get_score_settings(db, teacher.school_id)
+
+
 @router.get(
     "/results/{class_id}/editable",
 )

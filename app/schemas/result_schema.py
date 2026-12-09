@@ -13,12 +13,10 @@ class SubjectScoreInput(BaseModel):
 
     ca_score: float = Field(
         ge=0,
-        le=40,
     )
 
     exam_score: float = Field(
         ge=0,
-        le=60,
     )
 
     teacher_comment: str | None = None
@@ -51,8 +49,8 @@ class UpdateTeacherComment(BaseModel):
 
 
 class UpdateResultRecord(BaseModel):
-    ca_score: float = Field(..., ge=0, le=40)
-    exam_score: float = Field(..., ge=0, le=60)
+    ca_score: float = Field(..., ge=0)
+    exam_score: float = Field(..., ge=0)
     teacher_comment: str | None = None
 
 

@@ -257,6 +257,7 @@ class ResultMapper:
                 "SUBMITTED",
                 "REJECTED",
             ),
+            score_ratio=getattr(batch, "score_ratio", "60:40") or "60:40",
             subjects=subjects,
             students=students,
         )
@@ -314,6 +315,7 @@ class ResultMapper:
             total_score=metrics["total_score"],
             average_score=metrics["average_score"],
             position=positions.get(student.id),
+            score_ratio=getattr(batch, "score_ratio", "60:40") or "60:40",
             passed_subjects=metrics["passed_subjects"],
             failed_subjects=metrics["failed_subjects"],
             principal_comment=summary.principal_comment,

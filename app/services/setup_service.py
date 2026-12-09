@@ -1,4 +1,5 @@
 import math
+import re
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -24,6 +25,55 @@ from app.schemas.academic_setup import (
     UpdateClassRequest,
     UpdateSubjectRequest,
 )
+
+
+def _class_level_for_response(level: str | None, class_name: str | None) -> str:
+    """Return a usable level for legacy class rows with missing level data.
+
+    The built-in template class list defines Creche, Play Group and Nursery
+    classes under Nursery. This is a response fallback only; it does not
+    rewrite or delete any stored class data.
+    """
+    raw_level = str(level or "").strip()
+    if raw_level:
+        return raw_level
+
+    normalized_name = re.sub(
+        r"[\s._-]+",
+        " ",
+        str(class_name or "").strip().upper(),
+    ).strip()
+
+    if re.fullmatch(
+        r"(CRECHE|CRÈCHE|PLAY ?GROUP|NURSERY|KINDERGARTEN|KG)( \d+)?",
+        normalized_name,
+    ):
+        return "NURSERY"
+
+    # Preschool / Pre-school is treated as Pre-Nursery when an old class row
+    # has no stored level. This is a response fallback; it does not rewrite data.
+    if re.fullmatch(
+        r"(PRE ?SCHOOL|PRE ?NURSERY|PRE ?KG|PRE ?KINDERGARTEN|PRE ?KINDER)( \d+)?",
+        normalized_name,
+    ):
+        return "PRE_NURSERY"
+
+    if (
+        normalized_name == "PRIMARY"
+        or normalized_name.startswith("PRIMARY ")
+        or re.fullmatch(r"BASIC [1-6]", normalized_name)
+    ):
+        return "PRIMARY"
+
+    if re.fullmatch(r"(JSS|JHS) ?[1-3]", normalized_name):
+        return "JUNIOR_SECONDARY"
+
+    if re.fullmatch(r"(SS|SHS) ?[1-3]", normalized_name):
+        return "SENIOR_SECONDARY"
+
+    # Preserve the previous empty value for truly unknown legacy names; the
+    # frontend can then surface a clear validation error instead of guessing.
+    return raw_level
 
 
 class AcademicSetupService:
@@ -199,7 +249,10 @@ class AcademicSetupService:
                 SchoolClassResponse(
                     id=school_class.id,
                     name=school_class.name,
-                    level=school_class.level,
+                    level=_class_level_for_response(
+                        school_class.level,
+                        school_class.name,
+                    ),
                     sort_order=school_class.sort_order,
                     is_custom=school_class.is_custom,
                     subjects=subjects,
@@ -208,7 +261,10 @@ class AcademicSetupService:
 
         def _class_sort_key(cls):
             """Sort classes safely when legacy rows have NULL or malformed values."""
-            raw_level = getattr(cls.level, "value", cls.level)
+            raw_level = _class_level_for_response(
+                getattr(cls.level, "value", cls.level),
+                cls.name,
+            )
             level_key = str(raw_level or "").strip().casefold()
 
             raw_order = cls.sort_order

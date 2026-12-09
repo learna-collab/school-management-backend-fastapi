@@ -7,6 +7,7 @@ from app.repositories.admin_settings_repository import AdminSettingsRepository
 from app.schemas.admin_settings import (
     ChangePasswordRequest,
     ResultDisplaySettingsUpdateRequest,
+    ResultScoreRatioUpdateRequest,
     UpdateSchoolSettingsRequest,
 )
 from app.services.cloudinary_service import cloudinary_service
@@ -45,7 +46,7 @@ class AdminSettingsService:
         self,
         db: AsyncSession,
         school_id: UUID,
-        payload: UpdateSchoolSettingsRequest | ResultDisplaySettingsUpdateRequest,
+        payload: UpdateSchoolSettingsRequest | ResultDisplaySettingsUpdateRequest | ResultScoreRatioUpdateRequest,
     ):
         school = await self.repository.get_school(
             db,

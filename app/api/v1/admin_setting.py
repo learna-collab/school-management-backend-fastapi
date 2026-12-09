@@ -1,16 +1,19 @@
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, File, Query, UploadFile, status
 
 from app.core.deps import DBSession, RequireSchoolAdmin
 from app.schemas.admin_settings import (
     AdminProfileUpdateRequest,
     ChangePasswordRequest,
     ResultDisplaySettingsUpdateRequest,
+    ResultScoreRatioUpdateRequest,
     SchoolSettingsResponse,
     UpdateSchoolSettingsRequest,
 )
 from app.services.admin_settings_service import AdminSettingsService
+from app.services.result_service import ResultService
 
 router = APIRouter(
     prefix="/school-admin/settings",
@@ -18,6 +21,7 @@ router = APIRouter(
 )
 
 service = AdminSettingsService()
+result_service = ResultService()
 
 
 # ============================================================
@@ -69,6 +73,41 @@ async def update_result_display_settings(
     db: DBSession,
     current_user: RequireSchoolAdmin,
 ):
+    return await service.update_settings(
+        db=db,
+        school_id=current_user.school_id,
+        payload=payload,
+    )
+
+
+@router.get("/result-score-ratio")
+async def get_effective_result_score_ratio(
+    db: DBSession,
+    current_user: RequireSchoolAdmin,
+    class_id: UUID | None = Query(default=None),
+    session_id: UUID | None = Query(default=None),
+    term_id: UUID | None = Query(default=None),
+):
+    """Return the school ratio or a class's existing result-batch snapshot."""
+    return await result_service.get_score_settings(
+        db=db,
+        school_id=current_user.school_id,
+        class_id=class_id,
+        session_id=session_id,
+        term_id=term_id,
+    )
+
+
+@router.put(
+    "/result-score-ratio",
+    response_model=SchoolSettingsResponse,
+)
+async def update_result_score_ratio(
+    payload: ResultScoreRatioUpdateRequest,
+    db: DBSession,
+    current_user: RequireSchoolAdmin,
+):
+    """Update the school's score allocation (Exam:CA)."""
     return await service.update_settings(
         db=db,
         school_id=current_user.school_id,

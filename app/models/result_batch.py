@@ -49,6 +49,15 @@ class ResultBatch(
         String(20),
         default="DRAFT",
     )
+
+    # Snapshot the school's Exam:CA allocation for this result period. Later
+    # settings changes must not reinterpret an already-created result batch.
+    score_ratio: Mapped[str] = mapped_column(
+        String(5),
+        default="60:40",
+        server_default="60:40",
+        nullable=False,
+    )
     # DRAFT
     # SUBMITTED
     # APPROVED

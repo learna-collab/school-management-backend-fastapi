@@ -64,22 +64,12 @@ class CBTExamCreate(BaseModel):
             if self.assessment_number not in (1, 2):
                 raise ValueError("Only CA1 and CA2 are allowed.")
 
-            if self.contribution_marks != 20:
-                raise ValueError(
-                    "Each continuous assessment must contribute exactly 20 marks."
-                )
-
             self.assessment_label = f"CA{self.assessment_number}"
 
         elif self.assessment_type == AssessmentType.EXAM:
             if self.assessment_number is not None:
                 raise ValueError(
                     "The main examination cannot have an assessment number."
-                )
-
-            if self.contribution_marks != 60:
-                raise ValueError(
-                    "The main examination must contribute exactly 60 marks."
                 )
 
             self.assessment_label = "Main Examination"
@@ -212,6 +202,10 @@ class ExamResponse(BaseModel):
 
     class_id: UUID
     subject_id: UUID
+    # Expose the academic period so the edit form can load the exact result
+    # batch allocation instead of falling back to the currently active term.
+    session_id: UUID
+    term_id: UUID
 
     title: str
     instructions: str | None = None

@@ -12,6 +12,7 @@ from app.models.cbt_question import CBTQuestion
 from app.models.cbt_question_option import CBTQuestionOption
 from app.models.result_batch import ResultBatch
 from app.models.result_record import ResultRecord
+from app.models.school import School
 from app.models.user import User
 from app.repositories.cbt_repository import CBTRepository
 from app.repositories.dashboard_repository import DashboardRepository
@@ -103,6 +104,47 @@ class CBTService:
             2,
         )
 
+    async def _get_effective_result_allocation(
+        self,
+        db: AsyncSession,
+        *,
+        school_id: UUID,
+        session_id: UUID,
+        term_id: UUID,
+        class_id: UUID,
+    ):
+        """Use the saved batch ratio when a class batch already exists."""
+        batch_result = await db.execute(
+            select(ResultBatch)
+            .where(
+                ResultBatch.school_id == school_id,
+                ResultBatch.class_id == class_id,
+                ResultBatch.session_id == session_id,
+                ResultBatch.term_id == term_id,
+            )
+            .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+            .limit(1)
+        )
+        batch = batch_result.scalar_one_or_none()
+
+        if batch is not None:
+            ratio = ResultService._normalise_score_ratio(
+                getattr(batch, "score_ratio", None)
+            )
+        else:
+            school_result = await db.execute(
+                select(School).where(School.id == school_id)
+            )
+            school = school_result.scalar_one_or_none()
+            if school is None:
+                raise HTTPException(status_code=404, detail="School not found.")
+            ratio = ResultService._normalise_score_ratio(
+                getattr(school, "result_score_ratio", None)
+            )
+
+        ca_max, exam_max = ResultService._score_limits(ratio)
+        return batch, ratio, ca_max, exam_max
+
     async def _validate_assessment_allocation(
         self,
         db: AsyncSession,
@@ -113,15 +155,14 @@ class CBTService:
         payload: CBTExamCreate,
         exclude_exam_id: UUID | None = None,
     ) -> None:
-        """
-        Enforces the official academic assessment structure:
-
-            CA1 = 20 marks
-            CA2 = 20 marks
-            Main Examination = 60 marks
-
-        Legacy CBT exams are excluded from allocation calculations.
-        """
+        """Validate official CBT contribution marks against this class ratio."""
+        _, ratio, ca_max, exam_max = await self._get_effective_result_allocation(
+            db,
+            school_id=school_id,
+            session_id=session_id,
+            term_id=term_id,
+            class_id=payload.class_id,
+        )
 
         if payload.assessment_type == AssessmentType.CA:
             if payload.assessment_number not in (1, 2):
@@ -130,31 +171,34 @@ class CBTService:
                     detail="Only CA1 and CA2 are allowed.",
                 )
 
-            if payload.contribution_marks != 20:
+            expected_contribution = round(ca_max / 2, 2)
+            if float(payload.contribution_marks) != expected_contribution:
                 raise HTTPException(
                     status_code=400,
                     detail=(
-                        "Each continuous assessment must contribute exactly 20 marks."
+                        f"Each CA assessment must contribute {expected_contribution:g} marks "
+                        f"for the current Exam:CA allocation ({ratio})."
                     ),
                 )
 
-            allocated = await self.repo.get_assessment_allocation(
-                db,
-                school_id=school_id,
-                session_id=session_id,
-                term_id=term_id,
-                class_id=payload.class_id,
-                subject_id=payload.subject_id,
-                assessment_type=AssessmentType.CA.value,
-                exclude_exam_id=exclude_exam_id,
+            duplicate_result = await db.execute(
+                select(CBTExam.id).where(
+                    CBTExam.school_id == school_id,
+                    CBTExam.session_id == session_id,
+                    CBTExam.term_id == term_id,
+                    CBTExam.class_id == payload.class_id,
+                    CBTExam.subject_id == payload.subject_id,
+                    CBTExam.assessment_type == AssessmentType.CA,
+                    CBTExam.assessment_number == payload.assessment_number,
+                    CBTExam.is_result_assessment.is_(True),
+                    *([CBTExam.id != exclude_exam_id] if exclude_exam_id else []),
+                ).limit(1)
             )
-
-            if allocated + 20 > 40:
+            if duplicate_result.scalar_one_or_none() is not None:
                 raise HTTPException(
-                    status_code=400,
+                    status_code=409,
                     detail=(
-                        "Both continuous assessment slots have already "
-                        "been allocated for this class and subject."
+                        f"CA{payload.assessment_number} already exists for this class and subject."
                     ),
                 )
 
@@ -162,13 +206,34 @@ class CBTService:
             if payload.assessment_number is not None:
                 raise HTTPException(
                     status_code=400,
-                    detail=("The main examination cannot have an assessment number."),
+                    detail="The main examination cannot have an assessment number.",
                 )
 
-            if payload.contribution_marks != 60:
+            if float(payload.contribution_marks) != exam_max:
                 raise HTTPException(
                     status_code=400,
-                    detail=("The main examination must contribute exactly 60 marks."),
+                    detail=(
+                        f"The main examination must contribute {exam_max:g} marks "
+                        f"for the current Exam:CA allocation ({ratio})."
+                    ),
+                )
+
+            duplicate_result = await db.execute(
+                select(CBTExam.id).where(
+                    CBTExam.school_id == school_id,
+                    CBTExam.session_id == session_id,
+                    CBTExam.term_id == term_id,
+                    CBTExam.class_id == payload.class_id,
+                    CBTExam.subject_id == payload.subject_id,
+                    CBTExam.assessment_type == AssessmentType.EXAM,
+                    CBTExam.is_result_assessment.is_(True),
+                    *([CBTExam.id != exclude_exam_id] if exclude_exam_id else []),
+                ).limit(1)
+            )
+            if duplicate_result.scalar_one_or_none() is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The main examination already exists for this class and subject.",
                 )
 
         else:
@@ -1449,11 +1514,8 @@ class CBTService:
         Synchronizes an official CBT attempt into the existing
         ResultBatch and ResultRecord.
 
-        Official assessment allocation:
-
-            CA1 = 20
-            CA2 = 20
-            Main Examination = 60
+        Official CA and examination allocations follow the ratio saved on
+        the class result batch, or the school's current setting for a new batch.
 
         Rules:
 
@@ -1554,66 +1616,54 @@ class CBTService:
             )
 
         # -------------------------------------------------------
-        # 6. Calculate CA1, CA2 and Main Examination separately
+        # 6. Resolve the result-batch ratio before calculating contributions
         # -------------------------------------------------------
 
-        ca1_score = 0.0
-        ca2_score = 0.0
-        main_exam_score = 0.0
-
-        for assessment in assessments:
-            contribution = best_by_exam.get(
-                assessment.id,
-                0.0,
-            )
-
-            if assessment.assessment_type == AssessmentType.CA:
-                if assessment.assessment_number == 1:
-                    ca1_score += contribution
-
-                elif assessment.assessment_number == 2:
-                    ca2_score += contribution
-
-            elif assessment.assessment_type == AssessmentType.EXAM:
-                main_exam_score += contribution
-
-        ca1_score = min(20.0, ca1_score)
-        ca2_score = min(20.0, ca2_score)
-        main_exam_score = min(60.0, main_exam_score)
-
-        ca_score = round(
-            min(40.0, ca1_score + ca2_score),
-            2,
+        batch, effective_ratio, ca_max, exam_max = await self._get_effective_result_allocation(
+            db,
+            school_id=exam.school_id,
+            session_id=exam.session_id,
+            term_id=exam.term_id,
+            class_id=exam.class_id,
         )
-
-        exam_score = round(
-            min(60.0, main_exam_score),
-            2,
-        )
-
-        total_score = round(
-            min(100.0, ca_score + exam_score),
-            2,
-        )
-
-        # -------------------------------------------------------
-        # 7. Get or create the existing result batch
-        # -------------------------------------------------------
-
-        batch_result = await db.execute(
-            select(ResultBatch).where(
-                ResultBatch.school_id == exam.school_id,
-                ResultBatch.class_id == exam.class_id,
-                ResultBatch.session_id == exam.session_id,
-                ResultBatch.term_id == exam.term_id,
-            )
-        )
-
-        batch = batch_result.scalar_one_or_none()
 
         # Never overwrite published academic results.
         if batch is not None and batch.status == "PUBLISHED":
             return False
+
+        ca1_score = 0.0
+        ca2_score = 0.0
+        main_exam_score = 0.0
+        ca_slot_max = ca_max / 2
+
+        for assessment in assessments:
+            contribution = best_by_exam.get(assessment.id, 0.0)
+            configured_contribution = float(assessment.contribution_marks or 0)
+            if configured_contribution <= 0:
+                continue
+
+            # CBT attempts store the contribution using the allocation that
+            # was attached to that CBT exam. Convert it to a percentage, then
+            # weight it using the effective allocation for this result batch.
+            percentage = max(0.0, min(1.0, contribution / configured_contribution))
+
+            if assessment.assessment_type == AssessmentType.CA:
+                scaled_contribution = percentage * ca_slot_max
+                if assessment.assessment_number == 1:
+                    ca1_score = max(ca1_score, scaled_contribution)
+                elif assessment.assessment_number == 2:
+                    ca2_score = max(ca2_score, scaled_contribution)
+
+            elif assessment.assessment_type == AssessmentType.EXAM:
+                main_exam_score = max(main_exam_score, percentage * exam_max)
+
+        ca_score = round(min(ca_max, ca1_score + ca2_score), 2)
+        exam_score = round(min(exam_max, main_exam_score), 2)
+        total_score = round(min(100.0, ca_score + exam_score), 2)
+
+        # -------------------------------------------------------
+        # 7. Get or create the existing result batch
+        # -------------------------------------------------------
 
         if batch is None:
             batch = ResultBatch(
@@ -1624,6 +1674,7 @@ class CBTService:
                 created_by=None,
                 status="DRAFT",
                 requires_review=False,
+                score_ratio=effective_ratio,
             )
 
             db.add(batch)

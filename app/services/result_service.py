@@ -10,6 +10,7 @@ from app.models.result_approval import ResultApproval
 from app.models.result_batch import ResultBatch
 from app.models.result_record import ResultRecord
 from app.models.result_summary import ResultSummary
+from app.models.school import School
 from app.models.user import User
 from app.repositories.dashboard_repository import DashboardRepository
 from app.repositories.result_repository import result_repository
@@ -30,6 +31,89 @@ class ResultService:
         self.repo = result_repository
         self.assignment_repo = teacher_assignment_repository
         self.period_repo = DashboardRepository()
+
+    RESULT_SCORE_RATIOS = {
+        "60:40": (60.0, 40.0),  # Exam:CA — current application default
+        "50:50": (50.0, 50.0),
+        "70:30": (70.0, 30.0),
+    }
+
+    @classmethod
+    def _normalise_score_ratio(cls, value: str | None) -> str:
+        return value if value in cls.RESULT_SCORE_RATIOS else "60:40"
+
+    @classmethod
+    def _score_limits(cls, ratio: str | None) -> tuple[float, float]:
+        exam_max, ca_max = cls.RESULT_SCORE_RATIOS[cls._normalise_score_ratio(ratio)]
+        return ca_max, exam_max
+
+    @staticmethod
+    def _validate_score_payload(payload, ca_max: float, exam_max: float) -> None:
+        for student in payload.students:
+            for score in student.scores:
+                if float(score.ca_score or 0) > ca_max:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"CA score cannot exceed {ca_max:g} for the school's "
+                            f"current result allocation (Exam:CA)."
+                        ),
+                    )
+                if float(score.exam_score or 0) > exam_max:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Examination score cannot exceed {exam_max:g} for the school's "
+                            f"current result allocation (Exam:CA)."
+                        ),
+                    )
+
+    async def get_score_settings(
+        self,
+        db,
+        school_id,
+        class_id=None,
+        session_id=None,
+        term_id=None,
+    ):
+        result = await db.execute(select(School).where(School.id == school_id))
+        school = result.scalar_one_or_none()
+        if school is None:
+            raise HTTPException(status_code=404, detail="School not found.")
+
+        ratio = self._normalise_score_ratio(getattr(school, "result_score_ratio", None))
+        if class_id is not None:
+            if session_id is None:
+                active_session = await self.period_repo.get_active_session(db, school_id)
+                session_id = active_session.id if active_session is not None else None
+            if term_id is None:
+                active_term = await self.period_repo.get_active_term(db, school_id)
+                term_id = active_term.id if active_term is not None else None
+            if session_id is not None and term_id is not None:
+                existing_batch_result = await db.execute(
+                    select(ResultBatch.score_ratio)
+                    .where(
+                        ResultBatch.school_id == school_id,
+                        ResultBatch.class_id == class_id,
+                        ResultBatch.session_id == session_id,
+                        ResultBatch.term_id == term_id,
+                    )
+                    .order_by(ResultBatch.updated_at.desc(), ResultBatch.created_at.desc())
+                    .limit(1)
+                )
+                existing_ratio = existing_batch_result.scalar_one_or_none()
+                if existing_ratio:
+                    # Existing batches retain their original allocation even if
+                    # the school changes its preference for future batches.
+                    ratio = self._normalise_score_ratio(existing_ratio)
+
+        ca_max, exam_max = self._score_limits(ratio)
+        return {
+            "result_score_ratio": ratio,
+            "ca_max_score": ca_max,
+            "exam_max_score": exam_max,
+            "ca_assessment_max_score": round(ca_max / 2, 2),
+        }
 
     def calculate_grade(
         self,
@@ -132,6 +216,15 @@ class ResultService:
         existing_batch: ResultBatch | None = None,
     ):
         await self._validate_payload_subjects(db, payload, teacher)
+        school_result = await db.execute(
+            select(School).where(School.id == teacher.school_id)
+        )
+        school = school_result.scalar_one_or_none()
+        if school is None:
+            raise HTTPException(status_code=404, detail="School not found.")
+        configured_ratio = self._normalise_score_ratio(
+            getattr(school, "result_score_ratio", None)
+        )
         batch = existing_batch
 
         if batch is None:
@@ -169,6 +262,13 @@ class ResultService:
             )
 
         created = batch is None
+        # Existing batches keep the allocation they were created with. New
+        # batches snapshot the current school preference.
+        effective_ratio = self._normalise_score_ratio(
+            getattr(batch, "score_ratio", None) if batch is not None else configured_ratio
+        )
+        ca_max, exam_max = self._score_limits(effective_ratio)
+        self._validate_score_payload(payload, ca_max, exam_max)
 
         if created:
             batch = ResultBatch(
@@ -178,6 +278,7 @@ class ResultService:
                 term_id=active_term.id,
                 created_by=teacher.id,
                 status=status,
+                score_ratio=effective_ratio,
             )
 
             await self.repo.create_batch(
@@ -1015,6 +1116,21 @@ class ResultService:
                         detail="Results can no longer be edited.",
                     )
 
+            effective_ratio = self._normalise_score_ratio(
+                getattr(batch, "score_ratio", None)
+            )
+            ca_max, exam_max = self._score_limits(effective_ratio)
+            if float(payload.ca_score or 0) > ca_max:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CA score cannot exceed {ca_max:g} for this result batch.",
+                )
+            if float(payload.exam_score or 0) > exam_max:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Examination score cannot exceed {exam_max:g} for this result batch.",
+                )
+
             total = round(float(payload.ca_score) + float(payload.exam_score), 2)
 
             grade, remark = self.calculate_grade(
@@ -1137,6 +1253,7 @@ class ResultService:
                 term_id=term_id,
                 status="NOT_UPLOADED",
                 editable=True,
+                score_ratio=(await self.get_score_settings(db, school_id))["result_score_ratio"],
                 subjects=[],
                 students=[],
             )
@@ -1269,6 +1386,9 @@ class ResultService:
                 )
 
         return {
+            "score_ratio": self._normalise_score_ratio(
+                getattr(batch, "score_ratio", None)
+            ),
             "school": {
                 "id": school.id if school else None,
                 "name": school.name if school else "",
