@@ -11,12 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 class SubjectScoreInput(BaseModel):
     subject_id: UUID
 
-    ca_score: int = Field(
+    ca_score: float = Field(
         ge=0,
         le=40,
     )
 
-    exam_score: int = Field(
+    exam_score: float = Field(
         ge=0,
         le=60,
     )
@@ -51,8 +51,8 @@ class UpdateTeacherComment(BaseModel):
 
 
 class UpdateResultRecord(BaseModel):
-    ca_score: int = Field(..., ge=0, le=40)
-    exam_score: int = Field(..., ge=0, le=60)
+    ca_score: float = Field(..., ge=0, le=40)
+    exam_score: float = Field(..., ge=0, le=60)
     teacher_comment: str | None = None
 
 
@@ -94,11 +94,11 @@ class ResultRecordResponse(BaseModel):
 
     subject_id: UUID
 
-    ca_score: int
+    ca_score: float
 
-    exam_score: int
+    exam_score: float
 
-    total_score: int
+    total_score: float
 
     grade: str
 
@@ -121,11 +121,11 @@ class StudentSubjectResult(BaseModel):
 
     subject_name: str
 
-    ca_score: int
+    ca_score: float
 
-    exam_score: int
+    exam_score: float
 
-    total_score: int
+    total_score: float
 
     grade: str
 
@@ -144,7 +144,7 @@ class ResultSummaryResponse(BaseModel):
 
     student_id: UUID
 
-    total_score: int
+    total_score: float
 
     average_score: float
 
@@ -175,7 +175,7 @@ class StudentResultResponse(BaseModel):
 
     term_name: str
 
-    total_score: int
+    total_score: float
 
     average_score: float
 
@@ -196,7 +196,7 @@ class ClassStudentResult(BaseModel):
 
     student_name: str
 
-    total_score: int
+    total_score: float
 
     average_score: float
 

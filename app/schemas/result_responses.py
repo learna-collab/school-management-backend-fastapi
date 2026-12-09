@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class SubjectScoreInput(BaseModel):
     subject_id: UUID
-    ca_score: int = Field(ge=0, le=40)
-    exam_score: int = Field(ge=0, le=60)
+    ca_score: float = Field(ge=0, le=40)
+    exam_score: float = Field(ge=0, le=60)
     teacher_comment: str | None = None
     is_entered: bool = True
     ca_entered: bool = True
@@ -34,8 +34,8 @@ class ResultBatchCreate(BaseModel):
 
 
 class UpdateResultRecordRequest(BaseModel):
-    ca_score: int = Field(ge=0, le=40)
-    exam_score: int = Field(ge=0, le=60)
+    ca_score: float = Field(ge=0, le=40)
+    exam_score: float = Field(ge=0, le=60)
     teacher_comment: str | None = None
 
 
@@ -56,10 +56,10 @@ class SubjectResultResponse(BaseModel):
     subject_id: UUID
     subject_name: str
 
-    ca_score: int
-    exam_score: int
+    ca_score: float
+    exam_score: float
 
-    total_score: int
+    total_score: float
 
     grade: str
     remark: str | None
@@ -86,7 +86,7 @@ class ClassStudentResponse(BaseModel):
 
     student_name: str
 
-    total_score: int
+    total_score: float
 
     average_score: float
 
@@ -182,7 +182,7 @@ class StudentResultResponse(BaseModel):
 
     term_name: str
 
-    total_score: int
+    total_score: float
 
     average_score: float
 
@@ -205,7 +205,7 @@ class StudentResultData(BaseModel):
     session_name: str
     term_name: str
 
-    total_score: int
+    total_score: float
     average_score: float
     position: int | None
 

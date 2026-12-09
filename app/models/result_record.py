@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -37,19 +37,19 @@ class ResultRecord(
         index=True,
     )
 
-    ca_score: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
+    ca_score: Mapped[float] = mapped_column(
+        Float,
+        default=0.0,
     )
 
-    exam_score: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
+    exam_score: Mapped[float] = mapped_column(
+        Float,
+        default=0.0,
     )
 
-    total_score: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
+    total_score: Mapped[float] = mapped_column(
+        Float,
+        default=0.0,
     )
 
     # Distinguishes an explicitly entered 0/0 score from an untouched row.

@@ -32,9 +32,9 @@ class ResultSummary(
         index=True,
     )
 
-    total_score: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
+    total_score: Mapped[float] = mapped_column(
+        Float,
+        default=0.0,
     )
 
     average_score: Mapped[float] = mapped_column(

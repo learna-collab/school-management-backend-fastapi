@@ -33,7 +33,7 @@ class ResultService:
 
     def calculate_grade(
         self,
-        score: int,
+        score: float,
     ) -> tuple[str, str]:
         if score >= 70:
             return "A", "Excellent"
@@ -254,7 +254,7 @@ class ResultService:
 
                 record.is_entered = bool(record.ca_entered and record.exam_entered)
                 if record.is_entered:
-                    merged_total = record.ca_score + record.exam_score
+                    merged_total = round(float(record.ca_score or 0) + float(record.exam_score or 0), 2)
                     merged_grade, merged_remark = self.calculate_grade(merged_total)
                     record.total_score = merged_total
                     record.grade = merged_grade
@@ -311,7 +311,7 @@ class ResultService:
         if not batch:
             return
 
-        totals = defaultdict(int)
+        totals = defaultdict(float)
         subject_count = defaultdict(int)
         passed = defaultdict(int)
         failed = defaultdict(int)
@@ -341,7 +341,7 @@ class ResultService:
                 continue
             record.is_entered = True
 
-            total = record.ca_score + record.exam_score
+            total = round(float(record.ca_score or 0) + float(record.exam_score or 0), 2)
 
             grade, remark = self.calculate_grade(total)
 
@@ -1015,7 +1015,7 @@ class ResultService:
                         detail="Results can no longer be edited.",
                     )
 
-            total = payload.ca_score + payload.exam_score
+            total = round(float(payload.ca_score) + float(payload.exam_score), 2)
 
             grade, remark = self.calculate_grade(
                 total,

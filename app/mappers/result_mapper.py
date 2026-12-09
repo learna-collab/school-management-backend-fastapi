@@ -56,7 +56,7 @@ class ResultMapper:
         )
 
     @staticmethod
-    def _grade_for_total(total_score: int) -> str:
+    def _grade_for_total(total_score: float) -> str:
         if total_score >= 70:
             return "A"
         if total_score >= 60:
@@ -76,9 +76,12 @@ class ResultMapper:
             for record in ResultMapper._unique_subject_records(records)
             if record.ca_entered and record.exam_entered
         ]
-        total_score = sum(
-            int(record.ca_score or 0) + int(record.exam_score or 0)
-            for record in completed_records
+        total_score = round(
+            sum(
+                round(float(record.ca_score or 0) + float(record.exam_score or 0), 2)
+                for record in completed_records
+            ),
+            2,
         )
         subject_count = len(completed_records)
         average_score = (
@@ -86,7 +89,7 @@ class ResultMapper:
         )
         failed_subjects = sum(
             ResultMapper._grade_for_total(
-                int(record.ca_score or 0) + int(record.exam_score or 0)
+                round(float(record.ca_score or 0) + float(record.exam_score or 0), 2)
             ) == "F"
             for record in completed_records
         )
@@ -278,11 +281,11 @@ class ResultMapper:
                 subject_name=" ".join(str(record.subject.name or "").split()),
                 ca_score=record.ca_score,
                 exam_score=record.exam_score,
-                total_score=(int(record.ca_score or 0) + int(record.exam_score or 0))
-                if record.ca_entered and record.exam_entered
-                else 0,
+                total_score=round(
+                    float(record.ca_score or 0) + float(record.exam_score or 0), 2
+                ) if record.ca_entered and record.exam_entered else 0.0,
                 grade=ResultMapper._grade_for_total(
-                    int(record.ca_score or 0) + int(record.exam_score or 0)
+                    round(float(record.ca_score or 0) + float(record.exam_score or 0), 2)
                 ) if record.ca_entered and record.exam_entered else "—",
                 remark=record.remark,
                 teacher_comment=record.teacher_comment,
