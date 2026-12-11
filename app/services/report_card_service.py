@@ -230,7 +230,7 @@ class ReportCardService:
     #
     # This is intentionally larger than the previous version.
     # The document should breathe without looking wasteful.
-    SECTION_SPACING = 3.0 * mm
+    SECTION_SPACING = 2.2 * mm
 
     # Smaller gap between a section heading and its table.
     INNER_SPACING = 1.0 * mm
@@ -647,7 +647,9 @@ class ReportCardService:
         stamp_url = school.get("official_stamp_url")
         stamp_data = self._download_image_data(stamp_url) if stamp_url else None
         if stamp_data:
-            story.append(Spacer(1, self.SECTION_SPACING))
+            # Keep the official stamp inside the first-page flow. A compact
+            # footer gap avoids pushing it onto a mostly blank second page.
+            story.append(Spacer(1, 0.8 * mm))
             story.append(self._build_official_stamp(stamp_data))
 
         # =====================================================================
@@ -1126,19 +1128,19 @@ class ReportCardService:
         return table
 
     def _build_official_stamp(self, stamp_data: bytes) -> Table:
-        """Render the configured school stamp as a compact report-card footer item."""
+        """Render the configured school stamp as a compact one-page footer."""
         image = ProfessionalImageBox(
             image_data=stamp_data,
-            width=30 * mm,
-            height=22 * mm,
+            width=27 * mm,
+            height=15 * mm,
             placeholder_title="OFFICIAL STAMP",
             placeholder_subtitle="School stamp",
         )
         label = Paragraph("OFFICIAL SCHOOL STAMP", self.table_header_style)
         table = Table(
             [[label, image]],
-            colWidths=[self.CONTENT_WIDTH - 38 * mm, 38 * mm],
-            rowHeights=[25 * mm],
+            colWidths=[self.CONTENT_WIDTH - 33 * mm, 33 * mm],
+            rowHeights=[18 * mm],
         )
         table.setStyle(TableStyle([
             ("BOX", (0, 0), (-1, -1), 0.6, self.GRID_DARK),
@@ -1146,10 +1148,10 @@ class ReportCardService:
             ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EEF5FC")),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 2 * mm),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 2 * mm),
-            ("TOPPADDING", (0, 0), (-1, -1), 1 * mm),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 1 * mm),
+            ("LEFTPADDING", (0, 0), (-1, -1), 1.5 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 1.5 * mm),
+            ("TOPPADDING", (0, 0), (-1, -1), 0.5 * mm),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5 * mm),
         ]))
         return table
 

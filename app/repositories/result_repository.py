@@ -789,17 +789,30 @@ class ResultRepository:
             return None
 
         # =====================================================
-        # TEACHER WHO ENTERED / CREATED THE RESULT BATCH
+        # CLASS TEACHER ASSIGNED TO THIS CLASS
         # =====================================================
-        #
-        # A class can have multiple teachers assigned to it.
-        # We therefore do NOT use ClassTeacher here.
-        #
-        # ResultBatch.created_by identifies the user who
-        # created the result batch.
-        #
+        # The report card must display the teacher assigned to the class,
+        # not necessarily the teacher who happened to enter the result batch.
+        # Keep the batch creator as a compatibility fallback for legacy
+        # classes that do not have a ClassTeacher assignment yet.
 
-        class_teacher = batch.creator
+        class_teacher_result = await db.execute(
+            select(User)
+            .join(ClassTeacher, ClassTeacher.teacher_id == User.id)
+            .where(
+                ClassTeacher.class_id == batch.class_id,
+                ClassTeacher.school_id == batch.school_id,
+                User.school_id == batch.school_id,
+                User.is_active.is_(True),
+            )
+            .order_by(
+                ClassTeacher.created_at.asc(),
+                User.first_name.asc(),
+                User.last_name.asc(),
+            )
+            .limit(1)
+        )
+        class_teacher = class_teacher_result.scalar_one_or_none() or batch.creator
 
         # =====================================================
         # PRINCIPAL / SCHOOL ADMIN
