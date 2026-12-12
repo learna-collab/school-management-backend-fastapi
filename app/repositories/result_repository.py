@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.class_teacher import ClassTeacher
+from app.models.enrollment import StudentEnrollment
 from app.models.result_approval import ResultApproval
 from app.models.result_batch import ResultBatch
 from app.models.result_record import ResultRecord
@@ -833,13 +834,24 @@ class ResultRepository:
         # CLASS STATISTICS
         # =====================================================
 
+        active_roster_ids = select(StudentEnrollment.student_id).join(
+            User, User.id == StudentEnrollment.student_id
+        ).where(
+            StudentEnrollment.class_id == batch.class_id,
+            StudentEnrollment.session_id == batch.session_id,
+            User.is_active.is_(True),
+            User.school_id == batch.school_id,
+        )
         stats_result = await db.execute(
             select(
                 func.count(ResultSummary.id),
                 func.max(ResultSummary.average_score),
                 func.min(ResultSummary.average_score),
                 func.avg(ResultSummary.average_score),
-            ).where(ResultSummary.batch_id == batch_id)
+            ).where(
+                ResultSummary.batch_id == batch_id,
+                ResultSummary.student_id.in_(active_roster_ids),
+            )
         )
 
         total_students, highest, lowest, class_average = stats_result.one()

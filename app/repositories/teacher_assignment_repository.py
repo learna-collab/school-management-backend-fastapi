@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.models.class_subject import ClassSubject
+from app.models.classes import Class
 from app.models.class_teacher import ClassTeacher
 from app.models.enrollment import StudentEnrollment
 from app.models.student import StudentProfile
@@ -97,11 +98,17 @@ class TeacherAssignmentRepository:
                 StudentEnrollment.student_id == StudentProfile.user_id,
             )
             .join(User, User.id == StudentProfile.user_id)
+            .join(Class, Class.id == StudentEnrollment.class_id)
             .where(
                 User.is_active.is_(True),
-                StudentProfile.school_id.is_not(None),
+                StudentEnrollment.is_current.is_(True),
                 StudentEnrollment.class_id == class_id,
                 StudentEnrollment.session_id == session_id,
+                StudentEnrollment.school_id == Class.school_id,
+                # A class roster must contain only students belonging to the
+                # same school as the class; non-null alone is not sufficient.
+                User.school_id == Class.school_id,
+                StudentProfile.school_id == Class.school_id,
             )
             .options(
                 joinedload(StudentProfile.user),

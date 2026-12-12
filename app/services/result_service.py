@@ -32,6 +32,28 @@ class ResultService:
         self.assignment_repo = teacher_assignment_repository
         self.period_repo = DashboardRepository()
 
+    async def _get_current_roster_student_ids(
+        self, db, class_id, session_id, term_id
+    ) -> set:
+        """Return active students currently attached to this class/session."""
+        class_students = await self.assignment_repo.get_students_by_class(
+            db=db,
+            class_id=class_id,
+            session_id=session_id,
+            term_id=term_id,
+        )
+        return {student.user_id for student in class_students}
+
+    async def _map_current_class_result(self, db, batch):
+        """Map only the active class roster while retaining finalized history."""
+        visible_student_ids = await self._get_current_roster_student_ids(
+            db, batch.class_id, batch.session_id, batch.term_id
+        )
+        return ResultMapper.class_result(
+            batch,
+            visible_student_ids=visible_student_ids,
+        )
+
     RESULT_SCORE_RATIOS = {
         "60:40": (60.0, 40.0),  # Exam:CA — current application default
         "50:50": (50.0, 50.0),
@@ -304,6 +326,23 @@ class ResultService:
                 batch,
             )
 
+        # Never allow a stale teacher tab to reinsert a student who has since
+        # been deleted or removed from this class. The live roster is checked
+        # again on every save, not only when the result grid was first opened.
+        current_roster_ids = await self._get_current_roster_student_ids(
+            db, batch.class_id, batch.session_id, batch.term_id
+        )
+        submitted_student_ids = {student.student_id for student in payload.students}
+        invalid_student_ids = submitted_student_ids - current_roster_ids
+        if invalid_student_ids:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This result includes student(s) who are no longer active in "
+                    "the selected class. Reload the result page and save again."
+                ),
+            )
+
         # Load this batch's existing records once, then reconcile the complete
         # student/subject grid in memory. The previous implementation performed
         # one SELECT and one flush for every student-subject pair; larger classes
@@ -412,6 +451,17 @@ class ResultService:
         if not batch:
             return
 
+        # Recalculate only the live roster. Historical records for students
+        # who have left the class stay stored, but must not affect current
+        # class totals, averages, positions, or completion statistics.
+        class_students = await self.assignment_repo.get_students_by_class(
+            db=db,
+            class_id=batch.class_id,
+            session_id=batch.session_id,
+            term_id=batch.term_id,
+        )
+        active_student_ids = {student.user_id for student in class_students}
+
         totals = defaultdict(float)
         subject_count = defaultdict(int)
         passed = defaultdict(int)
@@ -422,7 +472,8 @@ class ResultService:
         # rows in storage so historical references remain intact.
         records_by_student = defaultdict(list)
         for record in batch.records:
-            records_by_student[record.student_id].append(record)
+            if record.student_id in active_student_ids:
+                records_by_student[record.student_id].append(record)
 
         unique_record_ids = {
             record.id
@@ -431,6 +482,8 @@ class ResultService:
         }
 
         for record in batch.records:
+            if record.student_id not in active_student_ids:
+                continue
             if record.id not in unique_record_ids:
                 continue
 
@@ -460,16 +513,15 @@ class ResultService:
 
         positions = self.generate_positions(totals)
 
-        summaries = {summary.student_id: summary for summary in batch.summaries}
+        all_summaries = {summary.student_id: summary for summary in batch.summaries}
+        summaries = {
+            student_id: all_summaries[student_id]
+            for student_id in active_student_ids
+            if student_id in all_summaries
+        }
 
         # Keep every currently enrolled student visible in the editable result
         # workspace, even when no assessment has been entered for them yet.
-        class_students = await self.assignment_repo.get_students_by_class(
-            db=db,
-            class_id=batch.class_id,
-            session_id=batch.session_id,
-            term_id=batch.term_id,
-        )
         new_summaries: list[ResultSummary] = []
         for student_profile in class_students:
             student_id = student_profile.user_id
@@ -655,7 +707,7 @@ class ResultService:
                 detail="This batch cannot be edited.",
             )
 
-        return ResultMapper.class_result(batch)
+        return await self._map_current_class_result(db, batch)
 
     async def resubmit_batch(
         self,
@@ -844,7 +896,7 @@ class ResultService:
         if batch is None:
             return None
 
-        return ResultMapper.class_result(batch)
+        return await self._map_current_class_result(db, batch)
 
     async def get_class_batches(
         self,
@@ -874,9 +926,7 @@ class ResultService:
                 detail="Batch not found.",
             )
 
-        return ResultMapper.class_result(
-            batch,
-        )
+        return await self._map_current_class_result(db, batch)
 
     async def approve_result(
         self,
@@ -1092,6 +1142,15 @@ class ResultService:
                     detail="Result batch not found.",
                 )
 
+            current_roster_ids = await self._get_current_roster_student_ids(
+                db, batch.class_id, batch.session_id, batch.term_id
+            )
+            if record.student_id not in current_roster_ids:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This student is no longer active in the class. Their result record cannot be edited.",
+                )
+
             # Teachers can only edit editable batches
             if user.role == "TEACHER":
                 can_manage = await self.assignment_repo.teacher_can_manage_class(
@@ -1258,7 +1317,7 @@ class ResultService:
                 students=[],
             )
 
-        return ResultMapper.class_result(batch)
+        return await self._map_current_class_result(db, batch)
 
     async def update_principal_comment(
         self, db, batch_id, student_id, school_id, comment: str | None
@@ -1427,7 +1486,12 @@ class ResultService:
                 "principal_comment": response.principal_comment,
             },
             "result_date": batch.published_at or batch.created_at,
-            "class_statistics": ResultMapper.class_statistics(meta["batch"]),
+            "class_statistics": ResultMapper.class_statistics(
+                meta["batch"],
+                visible_student_ids=await self._get_current_roster_student_ids(
+                    db, batch.class_id, batch.session_id, batch.term_id
+                ),
+            ),
             "staff": {
                 "class_teacher": class_teacher_name,
                 "principal": principal_name,
@@ -1593,7 +1657,7 @@ class ResultService:
                 detail="You are not assigned to this class.",
             )
 
-        return ResultMapper.class_result(batch)
+        return await self._map_current_class_result(db, batch)
 
 
 result_service = ResultService()

@@ -317,8 +317,11 @@ class DashboardRepository:
             .join(StudentProfile, StudentProfile.user_id == StudentEnrollment.student_id)
             .where(
                 StudentEnrollment.class_id == Class.id,
+                StudentEnrollment.is_current.is_(True),
+                StudentEnrollment.school_id == Class.school_id,
                 User.is_active.is_(True),
-                StudentProfile.school_id.is_not(None),
+                User.school_id == Class.school_id,
+                StudentProfile.school_id == Class.school_id,
             )
         )
         if session_id is not None:

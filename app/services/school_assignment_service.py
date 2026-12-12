@@ -1,5 +1,10 @@
 from uuid import UUID
 
+from sqlalchemy import delete, select
+
+from app.models.result_batch import ResultBatch
+from app.models.result_record import ResultRecord
+from app.models.result_summary import ResultSummary
 from app.repositories.dashboard_repository import DashboardRepository
 from app.repositories.school_assignment_repository import (
     school_assignment_repo,
@@ -271,10 +276,25 @@ class SchoolAssignmentService:
             session_id=session_id,
         )
 
-        if existing:
+        if existing and existing.is_current:
             return {
                 "success": False,
                 "message": "Student is already assigned to a class for this session.",
+            }
+
+        # A previously removed/deactivated enrollment row is retained for
+        # history. Reuse it rather than attempting a duplicate row that would
+        # violate the unique student/session constraint.
+        if existing and not existing.is_current:
+            existing.class_id = class_id
+            existing.school_id = school_id
+            existing.is_current = True
+            db.add(existing)
+            await db.commit()
+            return {
+                "success": True,
+                "message": "Student assigned successfully.",
+                "enrollment_id": str(existing.id),
             }
 
         enrollment = await self.repo.assign_student(
@@ -327,10 +347,40 @@ class SchoolAssignmentService:
             student_id=student_id,
             class_id=class_id,
             session_id=session_id,
+            school_id=school_id,
         )
+
+        if removed:
+            # Removing a learner from a class also removes their row from
+            # pending teacher result sheets for that class/session. Approved
+            # and published batches remain as historical academic records.
+            pending_batch_ids = select(ResultBatch.id).where(
+                ResultBatch.school_id == school_id,
+                ResultBatch.class_id == class_id,
+                ResultBatch.session_id == session_id,
+                ResultBatch.status.in_(("DRAFT", "REJECTED", "SUBMITTED")),
+            )
+            await db.execute(
+                delete(ResultRecord).where(
+                    ResultRecord.student_id == student_id,
+                    ResultRecord.batch_id.in_(pending_batch_ids),
+                )
+            )
+            await db.execute(
+                delete(ResultSummary).where(
+                    ResultSummary.student_id == student_id,
+                    ResultSummary.batch_id.in_(pending_batch_ids),
+                )
+            )
+            await db.commit()
 
         return {
             "success": removed,
+            "message": (
+                "Student removed from the class and pending result records cleaned."
+                if removed
+                else "Student was not assigned to this class for the selected session."
+            ),
         }
 
     # ==========================================================

@@ -2,14 +2,20 @@ from io import BytesIO
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import delete, select, update
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.models.enrollment import StudentEnrollment
+from app.models.result_batch import ResultBatch
+from app.models.result_record import ResultRecord
+from app.models.result_summary import ResultSummary
 from app.repositories.attendance_repository import attendance_repository
 from app.repositories.result_repository import result_repository
 from app.repositories.school_admin_repository import school_admin_repo
+from app.repositories.teacher_assignment_repository import teacher_assignment_repository
 from app.schemas.school_admin import (
     UpdateClassRequest,
     UpdateStudentRequest,
@@ -26,6 +32,44 @@ class SchoolAdminService:
         self.attendance_repo = attendance_repository
         self.result_repo = result_repository
         self.assignment_service = school_assignment_service
+
+    async def _remove_student_from_live_academic_records(
+        self, db, school_id: UUID, student_id: UUID
+    ) -> None:
+        """Detach an inactive student from live class rosters and open results.
+
+        Enrollment history and approved/published result records are retained.
+        Rows in draft/rejected/submitted batches are removed so stale students
+        cannot reappear in a teacher's active result-entry records.
+        """
+        await db.execute(
+            update(StudentEnrollment)
+            .where(
+                StudentEnrollment.school_id == school_id,
+                StudentEnrollment.student_id == student_id,
+                StudentEnrollment.is_current.is_(True),
+            )
+            .values(is_current=False)
+        )
+
+        pending_batch_ids = select(ResultBatch.id).where(
+            ResultBatch.school_id == school_id,
+            ResultBatch.status.in_(("DRAFT", "REJECTED", "SUBMITTED")),
+        )
+        await db.execute(
+            delete(ResultRecord).where(
+                ResultRecord.school_id == school_id,
+                ResultRecord.student_id == student_id,
+                ResultRecord.batch_id.in_(pending_batch_ids),
+            )
+        )
+        await db.execute(
+            delete(ResultSummary).where(
+                ResultSummary.school_id == school_id,
+                ResultSummary.student_id == student_id,
+                ResultSummary.batch_id.in_(pending_batch_ids),
+            )
+        )
 
     # =========================
     # STATS
@@ -87,14 +131,22 @@ class SchoolAdminService:
         )
         if not student:
             raise HTTPException(status_code=404, detail="Student not found.")
-        if not student.is_active:
-            return {"message": "Student account is already inactive."}
-
-        # Deactivate rather than hard-delete: attendance, results, fees and
-        # historical enrollments must remain available to the school.
+        already_inactive = not student.is_active
+        # Deactivate rather than hard-delete. Always run the cleanup, even for
+        # an already-inactive student, so this endpoint also repairs older
+        # deletions that left current enrollment/draft-result rows behind.
         student.is_active = False
+        await self._remove_student_from_live_academic_records(
+            db, UUID(str(school_id)), student.id
+        )
         await self.repo.commit(db)
-        return {"message": "Student deleted from the active directory. Historical records were preserved."}
+        return {
+            "message": (
+                "Student was already inactive; stale class and pending-result records were cleaned."
+                if already_inactive
+                else "Student deleted from active classes and pending results. Approved/published history was preserved."
+            )
+        }
 
     async def permanently_remove_student(self, db, school_id: str, student_id: str):
         """Detach a student from this school without destroying academic history.
@@ -110,6 +162,9 @@ class SchoolAdminService:
             raise HTTPException(status_code=404, detail="Student not found in this school.")
 
         student.is_active = False
+        await self._remove_student_from_live_academic_records(
+            db, UUID(str(school_id)), student.id
+        )
         student.school_id = None
         if student.student_profile is not None:
             student.student_profile.school_id = None
@@ -406,9 +461,17 @@ class SchoolAdminService:
 
         current_row = header_row + 1
 
-        # Student summaries ordered by position
+        # Only export students who are still active in this class/session.
+        active_profiles = await teacher_assignment_repository.get_students_by_class(
+            db=db,
+            class_id=batch.class_id,
+            session_id=batch.session_id,
+            term_id=batch.term_id,
+        )
+        active_student_ids = {profile.user_id for profile in active_profiles}
+
         summaries = sorted(
-            batch.summaries,
+            (s for s in batch.summaries if s.student_id in active_student_ids),
             key=lambda s: (s.position if s.position is not None else 9999),
         )
 
@@ -459,7 +522,9 @@ class SchoolAdminService:
 
             # Subject rows for this student
             student_records = [
-                r for r in batch.records if r.student_id == summary.student_id
+                r for r in batch.records
+                if r.student_id == summary.student_id
+                and r.student_id in active_student_ids
             ]
 
             start_group_row = current_row

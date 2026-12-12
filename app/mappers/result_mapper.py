@@ -131,18 +131,28 @@ class ResultMapper:
         return positions
 
     @staticmethod
-    def class_statistics(batch):
-        """Calculate class statistics using the same de-duplicated subjects."""
-        metrics_by_student = ResultMapper._batch_student_metrics(batch.records)
+    def class_statistics(batch, visible_student_ids=None):
+        """Calculate class statistics for the supplied active roster.
+
+        When ``visible_student_ids`` is omitted, preserve the legacy all-batch
+        behaviour for callers that explicitly request historical statistics.
+        """
+        records = list(batch.records or [])
+        summaries = list(batch.summaries or [])
+        if visible_student_ids is not None:
+            records = [r for r in records if r.student_id in visible_student_ids]
+            summaries = [s for s in summaries if s.student_id in visible_student_ids]
+
+        metrics_by_student = ResultMapper._batch_student_metrics(records)
         averages = [
             metrics_by_student.get(
                 summary.student_id,
                 {"average_score": 0.0},
             )["average_score"]
-            for summary in batch.summaries
+            for summary in summaries
         ]
         return {
-            "class_size": len(batch.summaries),
+            "class_size": len(summaries),
             "highest_average": max(averages, default=0.0),
             "lowest_average": min(averages, default=0.0),
             "class_average": round(sum(averages) / len(averages), 2) if averages else 0.0,
@@ -166,16 +176,37 @@ class ResultMapper:
     # ======================================================
 
     @staticmethod
-    def class_result(batch):
-        """Map a batch to the teacher/class result sheet."""
+    def class_result(batch, visible_student_ids=None):
+        """Map a batch to the current class result sheet.
+
+        ``visible_student_ids`` is the active, currently enrolled roster for
+        this batch's class and academic session. Historical result rows remain
+        stored, but students who have been removed from the class or
+        deactivated are not included in the live class result sheet.
+        """
+        visible_summaries = list(batch.summaries or [])
+        visible_records = list(batch.records or [])
+
+        if visible_student_ids is not None:
+            visible_summaries = [
+                summary
+                for summary in visible_summaries
+                if summary.student_id in visible_student_ids
+            ]
+            visible_records = [
+                record
+                for record in visible_records
+                if record.student_id in visible_student_ids
+            ]
+
         grouped = defaultdict(list)
-        for record in batch.records:
+        for record in visible_records:
             grouped[record.student_id].append(record)
 
-        metrics_by_student = ResultMapper._batch_student_metrics(batch.records)
+        metrics_by_student = ResultMapper._batch_student_metrics(visible_records)
         positions = ResultMapper._positions_for_metrics(metrics_by_student)
 
-        unique_batch_records = ResultMapper._unique_subject_records(batch.records)
+        unique_batch_records = ResultMapper._unique_subject_records(visible_records)
         subject_map = {}
         for record in unique_batch_records:
             display_name = " ".join(str(record.subject.name or "").split())
@@ -191,7 +222,7 @@ class ResultMapper:
         )
 
         sorted_summaries = sorted(
-            batch.summaries,
+            visible_summaries,
             key=lambda summary: (
                 positions.get(summary.student_id) is None,
                 positions.get(summary.student_id) or 0,

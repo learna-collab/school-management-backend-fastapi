@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.class_teacher import ClassTeacher
+from app.models.classes import Class
 from app.models.enrollment import StudentEnrollment
 from app.models.teacher import TeacherProfile
 from app.models.teacher_class_subject import TeacherClassSubject
@@ -27,14 +28,15 @@ class SchoolAssignmentRepository:
                 and_(
                     User.school_id == school_id,
                     User.role == UserRole.STUDENT,
+                    User.is_active.is_(True),
                 )
             )
             .options(
                 selectinload(User.credential),
                 selectinload(User.student_profile),
-                selectinload(User.enrollments).selectinload(
-                    StudentEnrollment.school_class
-                ),
+                selectinload(
+                    User.enrollments.and_(StudentEnrollment.is_current.is_(True))
+                ).selectinload(StudentEnrollment.school_class),
             )
             .order_by(
                 User.first_name,
@@ -91,6 +93,7 @@ class SchoolAssignmentRepository:
                         and_(
                             StudentEnrollment.class_id == class_id,
                             StudentEnrollment.session_id == session_id,
+                            StudentEnrollment.is_current.is_(True),
                         )
                     )
                 ),
@@ -156,6 +159,7 @@ class SchoolAssignmentRepository:
     ):
         enrolled_subquery = select(StudentEnrollment.student_id).where(
             StudentEnrollment.session_id == session_id,
+            StudentEnrollment.is_current.is_(True),
         )
 
         result = await db.execute(
@@ -204,20 +208,32 @@ class SchoolAssignmentRepository:
         student_id: UUID,
         class_id: UUID,
         session_id: UUID,
+        school_id: UUID | None = None,
     ):
-        stmt = delete(StudentEnrollment).where(
-            and_(
-                StudentEnrollment.student_id == student_id,
-                StudentEnrollment.class_id == class_id,
-                StudentEnrollment.session_id == session_id,
-            )
+        # Preserve the enrollment row for historical/audit purposes, but make
+        # it non-current so it is excluded from class rosters and counts.
+        conditions = [
+            StudentEnrollment.student_id == student_id,
+            StudentEnrollment.class_id == class_id,
+            StudentEnrollment.session_id == session_id,
+            StudentEnrollment.is_current.is_(True),
+        ]
+        if school_id is not None:
+            conditions.append(StudentEnrollment.school_id == school_id)
+
+        stmt = (
+            update(StudentEnrollment)
+            .where(and_(*conditions))
+            .values(is_current=False)
         )
 
         result = await db.execute(stmt)
 
-        await db.commit()
+        # Caller commits together with result-row cleanup so class removal
+        # and pending-result cleanup are one transaction.
+        await db.flush()
 
-        return result.rowcount > 0
+        return (result.rowcount or 0) > 0
 
     # ==========================================================
     # CLASS STUDENTS
@@ -235,10 +251,14 @@ class SchoolAssignmentRepository:
                 StudentEnrollment,
                 StudentEnrollment.student_id == User.id,
             )
+            .join(Class, Class.id == StudentEnrollment.class_id)
             .where(
                 and_(
                     StudentEnrollment.class_id == class_id,
                     StudentEnrollment.session_id == session_id,
+                    StudentEnrollment.is_current.is_(True),
+                    StudentEnrollment.school_id == Class.school_id,
+                    User.school_id == Class.school_id,
                     User.is_active.is_(True),
                 )
             )

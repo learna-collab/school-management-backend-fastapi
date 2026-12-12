@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import distinct, func, select
+from sqlalchemy import and_, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.attendance_sheet import AttendanceSheet
@@ -35,13 +35,16 @@ class SchoolClassRepository:
 
         # Students in class
         students_count = await db.scalar(
-            select(func.count())
+            select(func.count(distinct(StudentEnrollment.student_id)))
             .select_from(StudentEnrollment)
             .join(User, User.id == StudentEnrollment.student_id)
             .where(
                 User.is_active.is_(True),
+                User.school_id == cls.school_id,
+                StudentEnrollment.school_id == cls.school_id,
                 StudentEnrollment.class_id == class_id,
                 StudentEnrollment.session_id == session_id,
+                StudentEnrollment.is_current.is_(True),
             )
         )
 
@@ -101,19 +104,25 @@ class SchoolClassRepository:
         result = await db.execute(
             select(
                 Class,
-                func.count(distinct(StudentEnrollment.student_id)).label(
-                    "students_count"
-                ),
+                func.count(distinct(User.id)).label("students_count"),
                 func.count(distinct(ClassTeacher.teacher_id)).label("teachers_count"),
                 func.count(distinct(ClassSubject.subject_id)).label("subjects_count"),
             )
             .outerjoin(
                 StudentEnrollment,
-                StudentEnrollment.class_id == Class.id,
+                and_(
+                    StudentEnrollment.class_id == Class.id,
+                    StudentEnrollment.is_current.is_(True),
+                    StudentEnrollment.school_id == Class.school_id,
+                ),
             )
             .outerjoin(
                 User,
-                User.id == StudentEnrollment.student_id,
+                and_(
+                    User.id == StudentEnrollment.student_id,
+                    User.is_active.is_(True),
+                    User.school_id == Class.school_id,
+                ),
             )
             .outerjoin(
                 ClassTeacher,
@@ -123,10 +132,7 @@ class SchoolClassRepository:
                 ClassSubject,
                 ClassSubject.class_id == Class.id,
             )
-            .where(
-                Class.school_id == school_id,
-                (User.is_active.is_(True)) | (StudentEnrollment.student_id.is_(None)),
-            )
+            .where(Class.school_id == school_id)
             .group_by(Class.id)
             .order_by(func.lower(Class.name), Class.id)
         )

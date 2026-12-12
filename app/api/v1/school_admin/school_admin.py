@@ -520,12 +520,13 @@ async def remove_student(
     class_id: UUID,
     student_id: UUID,
     db: DBSession,
-    _: RequireSchoolAdmin,
+    user: RequireSchoolAdmin,
 ):
     result = await school_assignment_service.remove_student_from_class(
         db=db,
         student_id=student_id,
         class_id=class_id,
+        school_id=user.school_id,
     )
 
     if not result["success"]:
