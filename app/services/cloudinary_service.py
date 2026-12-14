@@ -2,6 +2,7 @@ from typing import Any
 
 import cloudinary.uploader
 from fastapi import HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 
 class CloudinaryService:
@@ -22,19 +23,19 @@ class CloudinaryService:
         contents = await file.read()
 
         try:
-            result = cloudinary.uploader.upload(
+            result = await run_in_threadpool(
+                cloudinary.uploader.upload,
                 contents,
                 folder=folder,
                 public_id=public_id,
                 overwrite=True,
                 resource_type=resource_type,
             )
-
-        except Exception as e:
+        except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail=f"Cloudinary upload failed: {str(e)}",
-            ) from e
+                detail=f"Cloudinary upload failed: {str(exc)}",
+            ) from exc
 
         return {
             "url": result["secure_url"],
@@ -54,19 +55,19 @@ class CloudinaryService:
         resource_type: str = "auto",
     ) -> dict[str, Any]:
         try:
-            result = cloudinary.uploader.upload(
+            result = await run_in_threadpool(
+                cloudinary.uploader.upload,
                 contents,
                 folder=folder,
                 public_id=public_id,
                 overwrite=True,
                 resource_type=resource_type,
             )
-
-        except Exception as e:
+        except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail=f"Cloudinary upload failed: {str(e)}",
-            ) from e
+                detail=f"Cloudinary upload failed: {str(exc)}",
+            ) from exc
 
         return {
             "url": result["secure_url"],
@@ -83,21 +84,17 @@ class CloudinaryService:
         resource_type: str = "image",
     ) -> bool:
         try:
-            result = cloudinary.uploader.destroy(
+            result = await run_in_threadpool(
+                cloudinary.uploader.destroy,
                 public_id,
                 resource_type=resource_type,
             )
-
-            return result.get("result") in {
-                "ok",
-                "not found",
-            }
-
-        except Exception as e:
+            return result.get("result") in {"ok", "not found"}
+        except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail=f"Cloudinary delete failed: {str(e)}",
-            ) from e
+                detail=f"Cloudinary delete failed: {str(exc)}",
+            ) from exc
 
 
 cloudinary_service = CloudinaryService()

@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.models.cbt_answer import CBTAnswer
-from app.models.cbt_attempt import CBTAttempt
+from app.models.cbt_attempt import AttemptStatus, CBTAttempt
 from app.models.cbt_exam import AssessmentType, CBTExam
 from app.models.cbt_question import CBTQuestion
 from app.models.cbt_question_option import CBTQuestionOption
@@ -444,6 +444,83 @@ class CBTRepository:
             .order_by(CBTAttempt.submitted_at.desc())
         )
         return list(result.scalars().all())
+
+    async def get_remaining_student_assessment_attempts_for_students(
+        self,
+        db: AsyncSession,
+        *,
+        school_id: UUID,
+        session_id: UUID,
+        term_id: UUID,
+        class_id: UUID,
+        subject_id: UUID,
+        student_ids: list[UUID],
+    ) -> dict[UUID, list[CBTAttempt]]:
+        """Fetch replacement official assessment attempts for many students once."""
+        unique_student_ids = set(student_ids)
+        if not unique_student_ids:
+            return {}
+        result = await db.execute(
+            select(CBTAttempt)
+            .join(CBTExam, CBTExam.id == CBTAttempt.exam_id)
+            .where(
+                CBTExam.school_id == school_id,
+                CBTExam.session_id == session_id,
+                CBTExam.term_id == term_id,
+                CBTExam.class_id == class_id,
+                CBTExam.subject_id == subject_id,
+                CBTExam.is_result_assessment.is_(True),
+                CBTAttempt.student_id.in_(unique_student_ids),
+                CBTAttempt.submitted_at.is_not(None),
+                CBTAttempt.status.in_([
+                    AttemptStatus.SUBMITTED,
+                    AttemptStatus.AUTO_SUBMITTED,
+                ]),
+            )
+            .order_by(
+                CBTAttempt.student_id,
+                CBTAttempt.submitted_at.desc(),
+            )
+        )
+        attempts_by_student: dict[UUID, list[CBTAttempt]] = {}
+        for attempt in result.scalars().all():
+            attempts_by_student.setdefault(attempt.student_id, []).append(attempt)
+        return attempts_by_student
+
+    async def get_student_exam_attempt_stats_bulk(
+        self,
+        db: AsyncSession,
+        exam_ids: list[UUID],
+        student_id: UUID,
+    ) -> dict[UUID, tuple[int, int]]:
+        """Return attempt count and best submitted score for each exam in one query."""
+        if not exam_ids:
+            return {}
+
+        result = await db.execute(
+            select(
+                CBTAttempt.exam_id,
+                func.count(CBTAttempt.id),
+                func.coalesce(
+                    func.max(
+                        case(
+                            (CBTAttempt.submitted_at.is_not(None), CBTAttempt.score),
+                            else_=None,
+                        )
+                    ),
+                    0,
+                ),
+            )
+            .where(
+                CBTAttempt.exam_id.in_(set(exam_ids)),
+                CBTAttempt.student_id == student_id,
+            )
+            .group_by(CBTAttempt.exam_id)
+        )
+        return {
+            exam_id: (int(attempt_count or 0), int(highest_score or 0))
+            for exam_id, attempt_count, highest_score in result.all()
+        }
 
     async def get_student_exam_attempt_stats(
         self,

@@ -1,7 +1,7 @@
 from datetime import date
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.academic_session import AcademicSession
 from app.models.attendance_record import AttendanceRecord
@@ -85,8 +85,8 @@ class SchoolAdminDashboardRepository:
         result = await db.execute(
             select(SchoolAcademicPeriod)
             .options(
-                selectinload(SchoolAcademicPeriod.session),
-                selectinload(SchoolAcademicPeriod.term),
+                joinedload(SchoolAcademicPeriod.session),
+                joinedload(SchoolAcademicPeriod.term),
             )
             .where(
                 SchoolAcademicPeriod.school_id == school_id,
@@ -98,12 +98,16 @@ class SchoolAdminDashboardRepository:
 
         return result.scalar_one_or_none()
 
+    async def get_active_period(self, db, school_id):
+        """Fetch the active school session and term in one query."""
+        return await self.get_current_period(db, school_id)
+
     async def get_active_session(self, db, school_id):
-        period = await self.get_current_period(db, school_id)
+        period = await self.get_active_period(db, school_id)
         return period.session if period else None
 
     async def get_active_term(self, db, school_id):
-        period = await self.get_current_period(db, school_id)
+        period = await self.get_active_period(db, school_id)
         return period.term if period else None
 
     # =====================================================

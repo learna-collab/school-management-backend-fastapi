@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import cloudinary.uploader
 import slugify
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.blog_attachment import BlogAttachment
@@ -80,74 +81,18 @@ class BlogService:
         attachments: list[dict],
     ) -> None:
         seen_public_ids: set[str] = set()
+        rows: list[BlogAttachment] = []
 
         for item in attachments:
             self._validate_attachment(item)
-
             public_id = item["public_id"]
-
             if public_id in seen_public_ids:
                 raise HTTPException(
                     status_code=400,
                     detail="Duplicate attachment detected.",
                 )
-
             seen_public_ids.add(public_id)
-
-            attachment = BlogAttachment(
-                blog_id=blog_id,
-                filename=item["filename"].strip(),
-                url=item["url"],
-                public_id=public_id,
-                content_type=item.get("content_type"),
-                file_size=item["file_size"],
-            )
-
-            await self.attachment_repo.create(db, attachment)
-
-    async def _replace_attachments(
-        self,
-        db: AsyncSession,
-        blog_id: str,
-        attachments: list[dict],
-    ) -> list[str]:
-        """
-        Reconcile the requested attachment list with the existing
-        records. Returns Cloudinary public IDs to delete only after
-        the database transaction commits.
-        """
-        existing = await self.attachment_repo.get_by_blog(
-            db,
-            blog_id,
-        )
-
-        existing_by_public_id = {item.public_id: item for item in existing}
-
-        requested_ids: set[str] = set()
-        delete_after_commit: list[str] = []
-
-        for item in attachments:
-            self._validate_attachment(item)
-
-            public_id = item["public_id"]
-
-            if public_id in requested_ids:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Duplicate attachment detected.",
-                )
-
-            requested_ids.add(public_id)
-
-        # Keep matching records; create records for new uploads.
-        for item in attachments:
-            public_id = item["public_id"]
-
-            if public_id in existing_by_public_id:
-                continue
-
-            await self.attachment_repo.create(
-                db,
+            rows.append(
                 BlogAttachment(
                     blog_id=blog_id,
                     filename=item["filename"].strip(),
@@ -155,16 +100,56 @@ class BlogService:
                     public_id=public_id,
                     content_type=item.get("content_type"),
                     file_size=item["file_size"],
-                ),
+                )
             )
 
-        # Remove omitted records from the database transaction.
-        for item in existing:
-            if item.public_id not in requested_ids:
-                delete_after_commit.append(item.public_id)
-                await self.attachment_repo.delete(db, item)
+        await self.attachment_repo.create_many(db, rows)
 
-        return delete_after_commit
+    async def _replace_attachments(
+        self,
+        db: AsyncSession,
+        blog_id: str,
+        attachments: list[dict],
+    ) -> list[str]:
+        """Reconcile attachments with batched inserts/deletes.
+
+        Cloudinary objects are deleted by the caller only after the database
+        transaction commits, so failed database updates do not orphan files.
+        """
+        existing = await self.attachment_repo.get_by_blog(db, blog_id)
+        existing_by_public_id = {item.public_id: item for item in existing}
+        requested_ids: set[str] = set()
+
+        for item in attachments:
+            self._validate_attachment(item)
+            public_id = item["public_id"]
+            if public_id in requested_ids:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Duplicate attachment detected.",
+                )
+            requested_ids.add(public_id)
+
+        new_rows = [
+            BlogAttachment(
+                blog_id=blog_id,
+                filename=item["filename"].strip(),
+                url=item["url"],
+                public_id=item["public_id"],
+                content_type=item.get("content_type"),
+                file_size=item["file_size"],
+            )
+            for item in attachments
+            if item["public_id"] not in existing_by_public_id
+        ]
+        removed = [
+            item for item in existing
+            if item.public_id not in requested_ids
+        ]
+
+        await self.attachment_repo.create_many(db, new_rows)
+        await self.attachment_repo.delete_many(db, [item.id for item in removed])
+        return [item.public_id for item in removed]
 
     async def _delete_cloudinary_files(
         self,
@@ -172,7 +157,8 @@ class BlogService:
     ) -> None:
         for public_id in public_ids:
             try:
-                cloudinary.uploader.destroy(
+                await run_in_threadpool(
+                    cloudinary.uploader.destroy,
                     public_id,
                     resource_type="raw",
                 )
@@ -333,7 +319,8 @@ class BlogService:
 
         if blog.cover_image_id:
             try:
-                cloudinary.uploader.destroy(
+                await run_in_threadpool(
+                    cloudinary.uploader.destroy,
                     blog.cover_image_id,
                     resource_type="image",
                 )

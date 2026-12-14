@@ -1,6 +1,8 @@
+import logging
+from time import perf_counter
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import CurrentUser, DBSession
@@ -22,6 +24,7 @@ from app.services.user_service import userservice
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 auth_service = AuthService()
+logger = logging.getLogger(__name__)
 
 
 # =====================================================
@@ -152,36 +155,48 @@ async def vendor_login(
 @router.post("/login")
 async def login(
     payload: LoginRequest,
-    request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    print(await request.body())
-    result = await auth_service.login(
-        db,
-        payload.username,
-        payload.password,
-    )
+    started_at = perf_counter()
+    logger.info("auth.login.request_started")
 
-    if not result:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid credentials",
+    try:
+        result = await auth_service.login(
+            db,
+            payload.username,
+            payload.password,
         )
 
-    response.set_cookie(
-        key="refresh_token",
-        value=result["refresh_token"],
-        httponly=True,
-        secure=True,
-        samesite="none",
-        max_age=60 * 60 * 24 * 30,
-    )
+        if not result:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid credentials",
+            )
 
-    return {
-        "access_token": result["access_token"],
-        "user": result["user"],
-    }
+        response.set_cookie(
+            key="refresh_token",
+            value=result["refresh_token"],
+            httponly=True,
+            secure=True,
+            samesite="none",
+            max_age=60 * 60 * 24 * 30,
+        )
+
+        return {
+            "access_token": result["access_token"],
+            "user": result["user"],
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("auth.login.request_failed")
+        raise
+    finally:
+        logger.info(
+            "auth.login.request_finished duration_ms=%.2f",
+            (perf_counter() - started_at) * 1000,
+        )
 
 
 @router.post("/refresh")

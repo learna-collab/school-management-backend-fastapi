@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.blog_attachment import BlogAttachment
@@ -40,6 +40,32 @@ class BlogAttachmentRepository:
         db.add(attachment)
         await db.flush()
         return attachment
+
+
+    async def create_many(
+        self,
+        db: AsyncSession,
+        attachments: list[BlogAttachment],
+    ) -> list[BlogAttachment]:
+        if not attachments:
+            return []
+        db.add_all(attachments)
+        await db.flush()
+        return attachments
+
+    async def delete_many(
+        self,
+        db: AsyncSession,
+        attachment_ids: list[str],
+    ) -> None:
+        if not attachment_ids:
+            return
+        await db.execute(
+            delete(BlogAttachment)
+            .where(BlogAttachment.id.in_(attachment_ids))
+            .execution_options(synchronize_session="fetch")
+        )
+        await db.flush()
 
     async def delete(
         self,

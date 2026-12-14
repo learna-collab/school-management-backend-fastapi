@@ -378,15 +378,9 @@ class CBTService:
         user: User,
         payload: CBTExamCreate,
     ) -> ExamApiResponse:
-        session = await self.da.get_active_session(
-            db,
-            school_id=user.school_id,
-        )
-
-        term = await self.da.get_active_term(
-            db,
-            school_id=user.school_id,
-        )
+        active_period = await self.da.get_active_period(db, user.school_id)
+        session = active_period.session if active_period else None
+        term = active_period.term if active_period else None
 
         if not session or not term:
             raise HTTPException(
@@ -689,16 +683,19 @@ class CBTService:
 
         try:
             if exam.is_result_assessment and affected_students:
-                for student_id in affected_students:
-                    remaining_attempts = await self.repo.get_remaining_student_assessment_attempts(
+                remaining_by_student = (
+                    await self.repo.get_remaining_student_assessment_attempts_for_students(
                         db,
                         school_id=exam.school_id,
                         session_id=exam.session_id,
                         term_id=exam.term_id,
                         class_id=exam.class_id,
                         subject_id=exam.subject_id,
-                        student_id=student_id,
+                        student_ids=list(affected_students),
                     )
+                )
+                for student_id in affected_students:
+                    remaining_attempts = remaining_by_student.get(student_id, [])
                     if remaining_attempts:
                         # Existing synchronizer selects the best attempt for each
                         # remaining assessment and preserves published result batches.
@@ -796,6 +793,11 @@ class CBTService:
         )
 
         responses: list[StudentExamResponse] = []
+        attempt_stats = await self.repo.get_student_exam_attempt_stats_bulk(
+            db=db,
+            exam_ids=[item["exam"].id for item in exams],
+            student_id=user.id,
+        )
 
         for item in exams:
             exam: CBTExam = item["exam"]
@@ -811,11 +813,7 @@ class CBTService:
                 status = ExamAttemptStatus.IN_PROGRESS
                 attempt_id = attempt.id
 
-            attempts_used, highest_score = await self.repo.get_student_exam_attempt_stats(
-                db=db,
-                exam_id=exam.id,
-                student_id=user.id,
-            )
+            attempts_used, highest_score = attempt_stats.get(exam.id, (0, 0))
 
             responses.append(
                 StudentExamResponse(

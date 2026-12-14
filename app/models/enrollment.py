@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -59,5 +59,12 @@ class StudentEnrollment(
             "student_id",
             "session_id",
             name="uq_student_session_enrollment",
+        ),
+        Index(
+            "ix_enrollments_school_class_session_current",
+            "school_id",
+            "class_id",
+            "session_id",
+            "is_current",
         ),
     )

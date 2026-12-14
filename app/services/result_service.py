@@ -105,12 +105,12 @@ class ResultService:
 
         ratio = self._normalise_score_ratio(getattr(school, "result_score_ratio", None))
         if class_id is not None:
-            if session_id is None:
-                active_session = await self.period_repo.get_active_session(db, school_id)
-                session_id = active_session.id if active_session is not None else None
-            if term_id is None:
-                active_term = await self.period_repo.get_active_term(db, school_id)
-                term_id = active_term.id if active_term is not None else None
+            if session_id is None or term_id is None:
+                active_period = await self.period_repo.get_active_period(db, school_id)
+                if session_id is None:
+                    session_id = active_period.session_id if active_period is not None else None
+                if term_id is None:
+                    term_id = active_period.term_id if active_period is not None else None
             if session_id is not None and term_id is not None:
                 existing_batch_result = await db.execute(
                     select(ResultBatch.score_ratio)
@@ -250,15 +250,12 @@ class ResultService:
         batch = existing_batch
 
         if batch is None:
-            active_session = await self.period_repo.get_active_session(
+            active_period = await self.period_repo.get_active_period(
                 db,
                 teacher.school_id,
             )
-
-            active_term = await self.period_repo.get_active_term(
-                db,
-                teacher.school_id,
-            )
+            active_session = active_period.session if active_period else None
+            active_term = active_period.term if active_period else None
 
             if active_session is None or active_term is None:
                 raise HTTPException(
@@ -677,15 +674,12 @@ class ResultService:
                 detail="You are not assigned to this class.",
             )
 
-        session = await self.period_repo.get_active_session(
+        active_period = await self.period_repo.get_active_period(
             db,
             teacher.school_id,
         )
-
-        term = await self.period_repo.get_active_term(
-            db,
-            teacher.school_id,
-        )
+        session = active_period.session if active_period else None
+        term = active_period.term if active_period else None
 
         batch = await self.repo.get_teacher_editable_batch(
             db=db,
@@ -797,10 +791,9 @@ class ResultService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not assigned to this class.",
             )
-        active_session = await self.period_repo.get_active_session(
-            db, teacher.school_id
-        )
-        active_term = await self.period_repo.get_active_term(db, teacher.school_id)
+        active_period = await self.period_repo.get_active_period(db, teacher.school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
 
         batch = await self.repo.get_class_result_batch(
             db=db,
@@ -875,15 +868,9 @@ class ResultService:
         class_id,
         school_id,
     ):
-        active_session = await self.period_repo.get_active_session(
-            db,
-            school_id,
-        )
-
-        active_term = await self.period_repo.get_active_term(
-            db,
-            school_id,
-        )
+        active_period = await self.period_repo.get_active_period(db, school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
 
         batch = await self.repo.get_current_batch(
             db=db,
@@ -1279,21 +1266,18 @@ class ResultService:
         session_id=None,
         term_id=None,
     ):
-        if session_id is None:
-            active_session = await self.period_repo.get_active_session(
-                db,
-                school_id,
+        if session_id is None or term_id is None:
+            active_period = await self.period_repo.get_active_period(db, school_id)
+            if session_id is None:
+                session_id = active_period.session_id if active_period else None
+            if term_id is None:
+                term_id = active_period.term_id if active_period else None
+
+        if session_id is None or term_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail="An active academic session and term are required.",
             )
-
-            session_id = active_session.id
-
-        if term_id is None:
-            active_term = await self.period_repo.get_active_term(
-                db,
-                school_id,
-            )
-
-            term_id = active_term.id
 
         batch = await self.repo.get_class_result_batch(
             db=db,

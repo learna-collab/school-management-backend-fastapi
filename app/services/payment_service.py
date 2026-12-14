@@ -334,50 +334,49 @@ class MarketplacePaymentService:
         # to pending_balance.
         # --------------------------------------------------------
 
+        pending_orders = []
         for order in checkout.orders:
-            # ----------------------------------------------------
-            # IDEMPOTENCY AT ORDER LEVEL
-            # ----------------------------------------------------
-
             if order.status == OrderStatus.PAID_HELD:
                 continue
-
             if order.status != OrderStatus.PENDING:
                 continue
-
             order.status = OrderStatus.PAID_HELD
+            pending_orders.append(order)
 
-            # ----------------------------------------------------
-            # LOCK VENDOR WALLET
-            # ----------------------------------------------------
-
+        vendor_ids = {order.vendor_id for order in pending_orders}
+        wallets_by_vendor = {}
+        if vendor_ids:
             wallet_result = await db.execute(
                 select(MarketplaceWallet)
-                .where(MarketplaceWallet.vendor_id == order.vendor_id)
+                .where(MarketplaceWallet.vendor_id.in_(vendor_ids))
+                .order_by(MarketplaceWallet.vendor_id)
                 .with_for_update()
             )
+            wallets_by_vendor = {
+                wallet.vendor_id: wallet
+                for wallet in wallet_result.scalars().all()
+            }
 
-            wallet = wallet_result.scalar_one_or_none()
-
-            # ----------------------------------------------------
-            # CREATE WALLET IF IT DOES NOT EXIST
-            # ----------------------------------------------------
-
-            if not wallet:
-                wallet = MarketplaceWallet(
-                    vendor_id=order.vendor_id,
+            missing_wallets = [
+                MarketplaceWallet(
+                    vendor_id=vendor_id,
                     available_balance=Decimal("0.00"),
                     pending_balance=Decimal("0.00"),
                 )
-
-                db.add(wallet)
-
+                for vendor_id in vendor_ids
+                if vendor_id not in wallets_by_vendor
+            ]
+            if missing_wallets:
+                db.add_all(missing_wallets)
                 await db.flush()
+                wallets_by_vendor.update(
+                    {wallet.vendor_id: wallet for wallet in missing_wallets}
+                )
 
-            # ----------------------------------------------------
-            # CREDIT PENDING BALANCE
-            # ----------------------------------------------------
-
+        # Apply each vendor order separately so two orders for the same vendor
+        # are both credited, while the corresponding wallet row is locked once.
+        for order in pending_orders:
+            wallet = wallets_by_vendor[order.vendor_id]
             wallet.pending_balance = self._money(
                 Decimal(wallet.pending_balance) + Decimal(order.vendor_amount)
             )

@@ -30,15 +30,9 @@ class SchoolAssignmentService:
         db,
         school_id: UUID,
     ):
-        session = await self.period_repo.get_active_session(
-            db,
-            school_id,
-        )
-
-        term = await self.period_repo.get_active_term(
-            db,
-            school_id,
-        )
+        active_period = await self.period_repo.get_active_period(db, school_id)
+        session = active_period.session if active_period else None
+        term = active_period.term if active_period else None
 
         return {
             "session": session,

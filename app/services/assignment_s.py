@@ -177,6 +177,11 @@ class AssignmentService:
             existing_map = {
                 assignment.subject_id: assignment for assignment in existing_assignments
             }
+            class_subject_ids = await self.repository.get_class_subject_ids(
+                db=db,
+                class_id=payload.class_id,
+                school_id=school_id,
+            )
 
             # =================================================
             # COUNTERS
@@ -253,20 +258,14 @@ class AssignmentService:
                 # Create ClassSubject if missing
                 # -----------------------------------------
 
-                class_subject_exists = await self.repository.class_subject_exists(
-                    db=db,
-                    class_id=payload.class_id,
-                    subject_id=item.subject_id,
-                    school_id=school_id,
-                )
-
-                if not class_subject_exists:
+                if item.subject_id not in class_subject_ids:
                     await self.repository.create_class_subject(
                         db=db,
                         class_id=payload.class_id,
                         subject_id=item.subject_id,
                         school_id=school_id,
                     )
+                    class_subject_ids.add(item.subject_id)
 
                 # -----------------------------------------
                 # Create teacher assignment
@@ -432,6 +431,11 @@ class AssignmentService:
             existing_map = {
                 assignment.subject_id: assignment for assignment in existing_assignments
             }
+            class_subject_ids = await self.repository.get_class_subject_ids(
+                db=db,
+                class_id=class_id,
+                school_id=school_id,
+            )
 
             payload_subject_ids = set(subject_ids)
 
@@ -451,20 +455,20 @@ class AssignmentService:
 
             removed_subjects = existing_subject_ids - payload_subject_ids
 
-            for subject_id in removed_subjects:
-                await self.repository.delete_teacher_assignment_by_subject(
+            if removed_subjects:
+                await self.repository.delete_teacher_assignments_by_subjects(
                     db=db,
                     class_id=class_id,
-                    subject_id=subject_id,
                     school_id=school_id,
+                    subject_ids=removed_subjects,
                 )
-
-                await self.repository.delete_class_subject_by_subject(
+                await self.repository.delete_class_subjects_by_subjects(
                     db=db,
                     class_id=class_id,
-                    subject_id=subject_id,
                     school_id=school_id,
+                    subject_ids=removed_subjects,
                 )
+                class_subject_ids.difference_update(removed_subjects)
             # =================================================
             # CREATE / UPDATE
             # =================================================
@@ -508,20 +512,14 @@ class AssignmentService:
                 # New assignment
                 # -----------------------------------------
 
-                exists = await self.repository.class_subject_exists(
-                    db=db,
-                    class_id=class_id,
-                    subject_id=item.subject_id,
-                    school_id=school_id,
-                )
-
-                if not exists:
+                if item.subject_id not in class_subject_ids:
                     await self.repository.create_class_subject(
                         db=db,
                         class_id=class_id,
                         subject_id=item.subject_id,
                         school_id=school_id,
                     )
+                    class_subject_ids.add(item.subject_id)
 
                 await self.repository.create_teacher_assignment(
                     db=db,

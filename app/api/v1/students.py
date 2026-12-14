@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.core.deps import (
     DBSession,
@@ -64,9 +65,6 @@ async def get_results(
     db: DBSession,
     user: RequireStudent,
 ):
-    print(session_id)
-    print(term_id)
-    print(user.id)
     return await result_service.get_student_result(
         db=db,
         student=user,
@@ -107,7 +105,8 @@ async def download_report_card(
         term_id=term_id,
     )
 
-    pdf = report_card_service.generate(
+    pdf = await run_in_threadpool(
+        report_card_service.generate,
         student=user,
         result=result,
         attendance=attendance,

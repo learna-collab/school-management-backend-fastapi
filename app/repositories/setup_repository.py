@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -248,6 +249,20 @@ class AcademicSetupRepository:
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_subjects_by_ids(
+        self,
+        db: AsyncSession,
+        subject_ids: list[UUID],
+    ) -> dict[UUID, Subject]:
+        """Fetch a set of subjects in one query for bulk validation paths."""
+        unique_ids = set(subject_ids)
+        if not unique_ids:
+            return {}
+        result = await db.execute(
+            select(Subject).where(Subject.id.in_(unique_ids))
+        )
+        return {subject.id: subject for subject in result.scalars().all()}
+
     async def get_subject(
         self,
         db: AsyncSession,
@@ -285,6 +300,108 @@ class AcademicSetupRepository:
 
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_classes_by_template_ids(
+        self,
+        db: AsyncSession,
+        school_id: UUID,
+        template_class_ids: list[UUID],
+    ) -> dict[UUID, Class]:
+        """Load all matching school classes in one query."""
+        if not template_class_ids:
+            return {}
+        result = await db.execute(
+            select(Class).where(
+                Class.school_id == school_id,
+                Class.template_class_id.in_(set(template_class_ids)),
+            )
+        )
+        rows = result.scalars().all()
+        mapped = {}
+        for row in rows:
+            if row.template_class_id in mapped:
+                raise MultipleResultsFound(
+                    "Multiple school classes match the same template class."
+                )
+            mapped[row.template_class_id] = row
+        return mapped
+
+    async def get_subjects_by_template_ids(
+        self,
+        db: AsyncSession,
+        school_id: UUID,
+        template_subject_ids: list[UUID],
+    ) -> dict[UUID, Subject]:
+        """Load all matching school subjects in one query."""
+        if not template_subject_ids:
+            return {}
+        result = await db.execute(
+            select(Subject).where(
+                Subject.school_id == school_id,
+                Subject.template_subject_id.in_(set(template_subject_ids)),
+            )
+        )
+        rows = result.scalars().all()
+        mapped = {}
+        for row in rows:
+            if row.template_subject_id in mapped:
+                raise MultipleResultsFound(
+                    "Multiple school subjects match the same template subject."
+                )
+            mapped[row.template_subject_id] = row
+        return mapped
+
+    async def get_classes_by_names(
+        self,
+        db: AsyncSession,
+        school_id: UUID,
+        names: list[str],
+    ) -> dict[str, Class]:
+        """Load named school classes in one query, preserving exact-name matching."""
+        names = list(dict.fromkeys(name for name in names if name))
+        if not names:
+            return {}
+        result = await db.execute(
+            select(Class).where(
+                Class.school_id == school_id,
+                Class.name.in_(names),
+            )
+        )
+        rows = result.scalars().all()
+        mapped = {}
+        for row in rows:
+            if row.name in mapped:
+                raise MultipleResultsFound(
+                    "Multiple school classes have the same name."
+                )
+            mapped[row.name] = row
+        return mapped
+
+    async def get_subjects_by_names(
+        self,
+        db: AsyncSession,
+        school_id: UUID,
+        names: list[str],
+    ) -> dict[str, Subject]:
+        """Load named school subjects in one query, preserving exact-name matching."""
+        names = list(dict.fromkeys(name for name in names if name))
+        if not names:
+            return {}
+        result = await db.execute(
+            select(Subject).where(
+                Subject.school_id == school_id,
+                Subject.name.in_(names),
+            )
+        )
+        rows = result.scalars().all()
+        mapped = {}
+        for row in rows:
+            if row.name in mapped:
+                raise MultipleResultsFound(
+                    "Multiple school subjects have the same name."
+                )
+            mapped[row.name] = row
+        return mapped
 
     # =====================================================
     # UPDATE

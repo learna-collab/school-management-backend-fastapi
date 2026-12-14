@@ -641,30 +641,24 @@ class AcademicSetupService:
         template_classes,
         selected_lookup,
     ):
+        enabled_template_ids = [
+            item.id
+            for item in template_classes
+            if (selection := selected_lookup.get(item.id)) is not None
+            and selection["enabled"]
+        ]
+        existing_by_template = await self.repository.get_classes_by_template_ids(
+            db, school_id, enabled_template_ids
+        )
         school_classes: dict[UUID, Class] = {}
+        new_classes: list[Class] = []
 
         for template_class in template_classes:
-            selected = selected_lookup.get(
-                template_class.id,
-            )
-
-            if selected is None:
+            selected = selected_lookup.get(template_class.id)
+            if selected is None or not selected["enabled"]:
                 continue
 
-            if not selected["enabled"]:
-                continue
-
-            # --------------------------------------------------
-            # Reuse an existing class if one already exists
-            # for this school/template class.
-            # --------------------------------------------------
-
-            school_class = await self.repository.get_class_by_template_id(
-                db,
-                school_id,
-                template_class.id,
-            )
-
+            school_class = existing_by_template.get(template_class.id)
             if school_class is None:
                 school_class = Class(
                     school_id=school_id,
@@ -674,26 +668,21 @@ class AcademicSetupService:
                     sort_order=template_class.sort_order,
                     is_custom=False,
                 )
-
-                await self.repository.create_class(
-                    db,
-                    school_class,
-                )
-
+                new_classes.append(school_class)
             else:
                 school_class.name = selected["name"]
                 school_class.level = selected["level"]
                 school_class.sort_order = template_class.sort_order
                 school_class.is_custom = False
 
-                await self.repository.update_class(
-                    db,
-                    school_class,
-                )
-
             school_classes[template_class.id] = school_class
 
+        if new_classes:
+            db.add_all(new_classes)
+        # One flush assigns IDs to new classes and persists all updates.
+        await db.flush()
         return school_classes
+
 
     # ==========================================================
     # CLONE / REUSE TEMPLATE SUBJECTS
@@ -706,55 +695,28 @@ class AcademicSetupService:
         template_classes,
         selected_lookup,
     ):
-        subjects: dict[UUID, Subject] = {}
-
         selected_subjects: dict[UUID, dict] = {}
-
-        # Determine which template subjects are currently
-        # selected anywhere in the configuration.
-
         for template_class in template_classes:
-            class_selection = selected_lookup.get(
-                template_class.id,
-            )
-
-            if class_selection is None:
+            class_selection = selected_lookup.get(template_class.id)
+            if class_selection is None or not class_selection["enabled"]:
                 continue
-
-            if not class_selection["enabled"]:
-                continue
-
             for relation in template_class.subjects:
                 template_subject = relation.subject_template
+                selection = class_selection["subjects"].get(template_subject.id)
+                if selection is not None and selection["enabled"]:
+                    selected_subjects.setdefault(
+                        template_subject.id,
+                        {"name": selection["name"], "code": template_subject.code},
+                    )
 
-                subject_selection = class_selection["subjects"].get(
-                    template_subject.id,
-                )
-
-                if subject_selection is None:
-                    continue
-
-                if not subject_selection["enabled"]:
-                    continue
-
-                # Keep the first selected version of a subject.
-                if template_subject.id not in selected_subjects:
-                    selected_subjects[template_subject.id] = {
-                        "name": subject_selection["name"],
-                        "code": template_subject.code,
-                    }
-
-        # ------------------------------------------------------
-        # Reuse or create subjects
-        # ------------------------------------------------------
+        existing_by_template = await self.repository.get_subjects_by_template_ids(
+            db, school_id, list(selected_subjects)
+        )
+        subjects: dict[UUID, Subject] = {}
+        new_subjects: list[Subject] = []
 
         for template_subject_id, selection in selected_subjects.items():
-            school_subject = await self.repository.get_subject_by_template_id(
-                db,
-                school_id,
-                template_subject_id,
-            )
-
+            school_subject = existing_by_template.get(template_subject_id)
             if school_subject is None:
                 school_subject = Subject(
                     school_id=school_id,
@@ -763,28 +725,18 @@ class AcademicSetupService:
                     code=selection["code"],
                     is_custom=False,
                 )
-
-                await self.repository.create_subject(
-                    db,
-                    school_subject,
-                )
-
+                new_subjects.append(school_subject)
             else:
-                # Preserve the subject ID so historical
-                # result records remain valid.
-
                 school_subject.name = selection["name"]
                 school_subject.code = selection["code"]
                 school_subject.is_custom = False
-
-                await self.repository.update_subject(
-                    db,
-                    school_subject,
-                )
-
             subjects[template_subject_id] = school_subject
 
+        if new_subjects:
+            db.add_all(new_subjects)
+        await db.flush()
         return subjects
+
 
     # ==========================================================
     # CREATE TEMPLATE CLASS-SUBJECT MAPPINGS
@@ -865,28 +817,19 @@ class AcademicSetupService:
         school_id: UUID,
         payload: ConfigureAcademicSetupRequest,
     ) -> dict[str, Class]:
+        enabled_classes = [
+            item for item in payload.classes
+            if item.template_class_id is None and item.enabled
+        ]
+        existing_by_name = await self.repository.get_classes_by_names(
+            db, school_id, [item.name.strip() for item in enabled_classes]
+        )
         custom_classes: dict[str, Class] = {}
+        new_classes: list[Class] = []
 
-        for school_class in payload.classes:
-            # Skip template classes.
-            if school_class.template_class_id is not None:
-                continue
-
-            if not school_class.enabled:
-                continue
-
+        for school_class in enabled_classes:
             class_name = school_class.name.strip()
-
-            # --------------------------------------------------
-            # Reuse existing custom class by school + name.
-            # --------------------------------------------------
-
-            existing_class = await self.repository.get_class_by_name(
-                db,
-                school_id,
-                class_name,
-            )
-
+            existing_class = existing_by_name.get(class_name)
             if existing_class is None:
                 existing_class = Class(
                     school_id=school_id,
@@ -896,25 +839,18 @@ class AcademicSetupService:
                     sort_order=school_class.sort_order,
                     is_custom=True,
                 )
-
-                await self.repository.create_class(
-                    db,
-                    existing_class,
-                )
-
+                new_classes.append(existing_class)
             else:
                 existing_class.level = school_class.level
                 existing_class.sort_order = school_class.sort_order
                 existing_class.is_custom = True
-
-                await self.repository.update_class(
-                    db,
-                    existing_class,
-                )
-
             custom_classes[class_name.lower()] = existing_class
 
+        if new_classes:
+            db.add_all(new_classes)
+        await db.flush()
         return custom_classes
+
 
     # ==========================================================
     # CREATE / REUSE CUSTOM SUBJECTS
@@ -929,99 +865,68 @@ class AcademicSetupService:
         custom_classes: dict,
     ) -> dict[str, Subject]:
         created_subjects: dict[str, Subject] = {}
-        mappings: list[ClassSubject] = []
+        mapping_pairs: list[tuple[Class, Subject]] = []
+        custom_names = [
+            subject.name.strip()
+            for school_class in payload.classes
+            if school_class.enabled
+            for subject in school_class.subjects
+            if subject.enabled and not subject.template_subject_id
+        ]
+        existing_by_name = await self.repository.get_subjects_by_names(
+            db, school_id, custom_names
+        )
+        new_subjects: list[Subject] = []
 
         for school_class in payload.classes:
             if not school_class.enabled:
                 continue
-
-            # --------------------------------------------------
-            # Resolve school class
-            # --------------------------------------------------
-
             if school_class.template_class_id:
-                school_db_class = class_lookup.get(
-                    school_class.template_class_id,
-                )
+                school_db_class = class_lookup.get(school_class.template_class_id)
             else:
-                school_db_class = custom_classes.get(
-                    school_class.name.strip().lower(),
-                )
-
+                school_db_class = custom_classes.get(school_class.name.strip().lower())
             if school_db_class is None:
                 continue
 
-            # --------------------------------------------------
-            # Process custom subjects
-            # --------------------------------------------------
-
             for subject in school_class.subjects:
-                if not subject.enabled:
+                if not subject.enabled or subject.template_subject_id:
                     continue
-
-                # Skip template subjects.
-                if subject.template_subject_id:
-                    continue
-
                 key = subject.name.strip().lower()
-
                 school_subject = created_subjects.get(key)
-
                 if school_subject is None:
-                    # --------------------------------------------------
-                    # Reuse an existing custom subject by name.
-                    # --------------------------------------------------
-
-                    school_subject = await self.repository.get_subject_by_name(
-                        db,
-                        school_id,
-                        subject.name.strip(),
-                    )
-
+                    subject_name = subject.name.strip()
+                    school_subject = existing_by_name.get(subject_name)
                     if school_subject is None:
                         school_subject = Subject(
                             school_id=school_id,
                             template_subject_id=None,
-                            name=subject.name.strip(),
+                            name=subject_name,
                             code=subject.code,
                             is_custom=True,
                         )
-
-                        await self.repository.create_subject(
-                            db,
-                            school_subject,
-                        )
-
+                        new_subjects.append(school_subject)
                     else:
                         school_subject.code = subject.code
                         school_subject.is_custom = True
-
-                        await self.repository.update_subject(
-                            db,
-                            school_subject,
-                        )
-
                     created_subjects[key] = school_subject
+                mapping_pairs.append((school_db_class, school_subject))
 
-                # --------------------------------------------------
-                # Create current mapping
-                # --------------------------------------------------
+        if new_subjects:
+            db.add_all(new_subjects)
+            await db.flush()
 
-                mappings.append(
-                    ClassSubject(
-                        school_id=school_id,
-                        class_id=school_db_class.id,
-                        subject_id=school_subject.id,
-                    )
-                )
-
-        if mappings:
-            await self.repository.bulk_create_mappings(
-                db,
-                mappings,
+        mappings = [
+            ClassSubject(
+                school_id=school_id,
+                class_id=school_class.id,
+                subject_id=subject.id,
             )
-
+            for school_class, subject in mapping_pairs
+        ]
+        if mappings:
+            await self.repository.bulk_create_mappings(db, mappings)
         return created_subjects
+
 
     # ==========================================================
     # CLASS CRUD
@@ -1264,26 +1169,25 @@ class AcademicSetupService:
         # Verify all subjects before changing mappings.
         # --------------------------------------------------
 
+        subjects_by_id = await self.repository.get_subjects_by_ids(
+            db,
+            payload.subject_ids,
+        )
         subjects = []
-
+        # Rebuild the sequence from the original payload to preserve order and
+        # duplicate handling while replacing one SELECT per subject with one.
         for subject_id in payload.subject_ids:
-            subject = await self.repository.get_subject(
-                db,
-                subject_id,
-            )
-
-            if not subject:
+            subject = subjects_by_id.get(subject_id)
+            if subject is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Subject {subject_id} not found.",
                 )
-
             if subject.school_id != school_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Invalid subject.",
                 )
-
             subjects.append(subject)
 
         # --------------------------------------------------
@@ -1537,25 +1441,23 @@ class AcademicSetupService:
         template_classes,
         selected_lookup,
     ):
+        enabled_template_ids = [
+            item.id
+            for item in template_classes
+            if (selection := selected_lookup.get(item.id)) is not None
+            and selection["enabled"]
+        ]
+        existing_by_template = await self.repository.get_classes_by_template_ids(
+            db, school_id, enabled_template_ids
+        )
         class_lookup: dict[UUID, Class] = {}
+        new_classes: list[Class] = []
 
         for template_class in template_classes:
-            selected = selected_lookup.get(
-                template_class.id,
-            )
-
-            if selected is None:
+            selected = selected_lookup.get(template_class.id)
+            if selected is None or not selected["enabled"]:
                 continue
-
-            if not selected["enabled"]:
-                continue
-
-            school_class = await self.repository.get_class_by_template_id(
-                db,
-                school_id,
-                template_class.id,
-            )
-
+            school_class = existing_by_template.get(template_class.id)
             if school_class is None:
                 school_class = Class(
                     school_id=school_id,
@@ -1565,26 +1467,19 @@ class AcademicSetupService:
                     sort_order=template_class.sort_order,
                     is_custom=False,
                 )
-
-                await self.repository.create_class(
-                    db,
-                    school_class,
-                )
-
+                new_classes.append(school_class)
             else:
                 school_class.name = selected["name"]
                 school_class.level = selected["level"]
                 school_class.sort_order = template_class.sort_order
                 school_class.is_custom = False
-
-                await self.repository.update_class(
-                    db,
-                    school_class,
-                )
-
             class_lookup[template_class.id] = school_class
 
+        if new_classes:
+            db.add_all(new_classes)
+        await db.flush()
         return class_lookup
+
 
     # ==========================================================
     # SYNC TEMPLATE SUBJECTS
@@ -1597,47 +1492,28 @@ class AcademicSetupService:
         template_classes,
         selected_lookup,
     ):
-        subject_lookup: dict[UUID, Subject] = {}
-
         selected_subjects: dict[UUID, dict] = {}
-
         for template_class in template_classes:
-            class_selection = selected_lookup.get(
-                template_class.id,
-            )
-
-            if class_selection is None:
+            class_selection = selected_lookup.get(template_class.id)
+            if class_selection is None or not class_selection["enabled"]:
                 continue
-
-            if not class_selection["enabled"]:
-                continue
-
             for relation in template_class.subjects:
                 template_subject = relation.subject_template
+                selection = class_selection["subjects"].get(template_subject.id)
+                if selection is not None and selection["enabled"]:
+                    selected_subjects.setdefault(
+                        template_subject.id,
+                        {"name": selection["name"], "code": template_subject.code},
+                    )
 
-                selection = class_selection["subjects"].get(
-                    template_subject.id,
-                )
-
-                if selection is None:
-                    continue
-
-                if not selection["enabled"]:
-                    continue
-
-                if template_subject.id not in selected_subjects:
-                    selected_subjects[template_subject.id] = {
-                        "name": selection["name"],
-                        "code": template_subject.code,
-                    }
+        existing_by_template = await self.repository.get_subjects_by_template_ids(
+            db, school_id, list(selected_subjects)
+        )
+        subject_lookup: dict[UUID, Subject] = {}
+        new_subjects: list[Subject] = []
 
         for template_subject_id, selection in selected_subjects.items():
-            school_subject = await self.repository.get_subject_by_template_id(
-                db,
-                school_id,
-                template_subject_id,
-            )
-
+            school_subject = existing_by_template.get(template_subject_id)
             if school_subject is None:
                 school_subject = Subject(
                     school_id=school_id,
@@ -1646,25 +1522,18 @@ class AcademicSetupService:
                     code=selection["code"],
                     is_custom=False,
                 )
-
-                await self.repository.create_subject(
-                    db,
-                    school_subject,
-                )
-
+                new_subjects.append(school_subject)
             else:
                 school_subject.name = selection["name"]
                 school_subject.code = selection["code"]
                 school_subject.is_custom = False
-
-                await self.repository.update_subject(
-                    db,
-                    school_subject,
-                )
-
             subject_lookup[template_subject_id] = school_subject
 
+        if new_subjects:
+            db.add_all(new_subjects)
+        await db.flush()
         return subject_lookup
+
 
     # ==========================================================
     # SYNC CUSTOM CLASSES
@@ -1676,23 +1545,19 @@ class AcademicSetupService:
         school_id: UUID,
         payload: ConfigureAcademicSetupRequest,
     ) -> dict[str, Class]:
+        enabled_classes = [
+            item for item in payload.classes
+            if item.template_class_id is None and item.enabled
+        ]
+        existing_by_name = await self.repository.get_classes_by_names(
+            db, school_id, [item.name.strip() for item in enabled_classes]
+        )
         custom_classes: dict[str, Class] = {}
+        new_classes: list[Class] = []
 
-        for school_class in payload.classes:
-            if school_class.template_class_id is not None:
-                continue
-
-            if not school_class.enabled:
-                continue
-
+        for school_class in enabled_classes:
             class_name = school_class.name.strip()
-
-            existing_class = await self.repository.get_class_by_name(
-                db,
-                school_id,
-                class_name,
-            )
-
+            existing_class = existing_by_name.get(class_name)
             if existing_class is None:
                 existing_class = Class(
                     school_id=school_id,
@@ -1702,25 +1567,18 @@ class AcademicSetupService:
                     sort_order=school_class.sort_order,
                     is_custom=True,
                 )
-
-                await self.repository.create_class(
-                    db,
-                    existing_class,
-                )
-
+                new_classes.append(existing_class)
             else:
                 existing_class.level = school_class.level
                 existing_class.sort_order = school_class.sort_order
                 existing_class.is_custom = True
-
-                await self.repository.update_class(
-                    db,
-                    existing_class,
-                )
-
             custom_classes[class_name.lower()] = existing_class
 
+        if new_classes:
+            db.add_all(new_classes)
+        await db.flush()
         return custom_classes
+
 
     # ==========================================================
     # SYNC CUSTOM SUBJECTS
@@ -1735,91 +1593,68 @@ class AcademicSetupService:
         custom_classes: dict,
     ) -> dict[str, Subject]:
         custom_subjects: dict[str, Subject] = {}
-        mappings: list[ClassSubject] = []
+        mapping_pairs: list[tuple[Class, Subject]] = []
+        custom_names = [
+            subject.name.strip()
+            for school_class in payload.classes
+            if school_class.enabled
+            for subject in school_class.subjects
+            if subject.enabled and not subject.template_subject_id
+        ]
+        existing_by_name = await self.repository.get_subjects_by_names(
+            db, school_id, custom_names
+        )
+        new_subjects: list[Subject] = []
 
         for school_class in payload.classes:
             if not school_class.enabled:
                 continue
-
-            # --------------------------------------------------
-            # Resolve class
-            # --------------------------------------------------
-
             if school_class.template_class_id:
-                school_db_class = class_lookup.get(
-                    school_class.template_class_id,
-                )
-
+                school_db_class = class_lookup.get(school_class.template_class_id)
             else:
-                school_db_class = custom_classes.get(
-                    school_class.name.strip().lower(),
-                )
-
+                school_db_class = custom_classes.get(school_class.name.strip().lower())
             if school_db_class is None:
                 continue
 
-            # --------------------------------------------------
-            # Process custom subjects
-            # --------------------------------------------------
-
             for subject in school_class.subjects:
-                if not subject.enabled:
+                if not subject.enabled or subject.template_subject_id:
                     continue
-
-                if subject.template_subject_id:
-                    continue
-
                 key = subject.name.strip().lower()
-
                 school_subject = custom_subjects.get(key)
-
                 if school_subject is None:
-                    school_subject = await self.repository.get_subject_by_name(
-                        db,
-                        school_id,
-                        subject.name.strip(),
-                    )
-
+                    subject_name = subject.name.strip()
+                    school_subject = existing_by_name.get(subject_name)
                     if school_subject is None:
                         school_subject = Subject(
                             school_id=school_id,
                             template_subject_id=None,
-                            name=subject.name.strip(),
+                            name=subject_name,
                             code=subject.code,
                             is_custom=True,
                         )
-
-                        await self.repository.create_subject(
-                            db,
-                            school_subject,
-                        )
-
+                        new_subjects.append(school_subject)
                     else:
                         school_subject.code = subject.code
                         school_subject.is_custom = True
-
-                        await self.repository.update_subject(
-                            db,
-                            school_subject,
-                        )
-
                     custom_subjects[key] = school_subject
+                mapping_pairs.append((school_db_class, school_subject))
 
-                mappings.append(
-                    ClassSubject(
-                        school_id=school_id,
-                        class_id=school_db_class.id,
-                        subject_id=school_subject.id,
-                    )
-                )
+        if new_subjects:
+            db.add_all(new_subjects)
+            await db.flush()
 
-        if mappings:
-            await self.repository.bulk_create_mappings(
-                db,
-                mappings,
+        mappings = [
+            ClassSubject(
+                school_id=school_id,
+                class_id=school_class.id,
+                subject_id=subject.id,
             )
-
+            for school_class, subject in mapping_pairs
+        ]
+        if mappings:
+            await self.repository.bulk_create_mappings(db, mappings)
         return custom_subjects
+
 
     # ==========================================================
     # RESET SCHOOL SETUP

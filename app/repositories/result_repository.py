@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -97,7 +97,7 @@ class ResultRepository:
             select(ResultBatch)
             .options(
                 selectinload(ResultBatch.records).selectinload(ResultRecord.subject),
-                selectinload(ResultBatch.summaries),
+                selectinload(ResultBatch.summaries).selectinload(ResultSummary.student),
                 selectinload(ResultBatch.approvals),
             )
             .where(
@@ -548,13 +548,11 @@ class ResultRepository:
         db: AsyncSession,
         batch_id: UUID,
     ):
-        result = await db.execute(
-            select(ResultApproval).where(ResultApproval.batch_id == batch_id)
+        await db.execute(
+            delete(ResultApproval)
+            .where(ResultApproval.batch_id == batch_id)
+            .execution_options(synchronize_session="fetch")
         )
-
-        for approval in result.scalars():
-            await db.delete(approval)
-
         await db.flush()
 
     async def delete_batch_summaries(
@@ -562,13 +560,11 @@ class ResultRepository:
         db: AsyncSession,
         batch_id: UUID,
     ):
-        result = await db.execute(
-            select(ResultSummary).where(ResultSummary.batch_id == batch_id)
+        await db.execute(
+            delete(ResultSummary)
+            .where(ResultSummary.batch_id == batch_id)
+            .execution_options(synchronize_session="fetch")
         )
-
-        for summary in result.scalars():
-            await db.delete(summary)
-
         await db.flush()
 
     async def delete_batch_records(
@@ -576,13 +572,11 @@ class ResultRepository:
         db: AsyncSession,
         batch_id: UUID,
     ):
-        result = await db.execute(
-            select(ResultRecord).where(ResultRecord.batch_id == batch_id)
+        await db.execute(
+            delete(ResultRecord)
+            .where(ResultRecord.batch_id == batch_id)
+            .execution_options(synchronize_session="fetch")
         )
-
-        for record in result.scalars():
-            await db.delete(record)
-
         await db.flush()
 
     async def get_existing_record(
@@ -688,8 +682,8 @@ class ResultRepository:
                 # Result records
                 selectinload(ResultBatch.records).selectinload(ResultRecord.subject),
                 selectinload(ResultBatch.records).selectinload(ResultRecord.student),
-                # Summaries
-                selectinload(ResultBatch.summaries),
+                # Summaries and students used by the result response mapper
+                selectinload(ResultBatch.summaries).selectinload(ResultSummary.student),
                 # Approval history
                 selectinload(ResultBatch.approvals).selectinload(ResultApproval.actor),
             )
@@ -711,7 +705,7 @@ class ResultRepository:
             .options(
                 selectinload(ResultBatch.records).selectinload(ResultRecord.subject),
                 selectinload(ResultBatch.records).selectinload(ResultRecord.student),
-                selectinload(ResultBatch.summaries),
+                selectinload(ResultBatch.summaries).selectinload(ResultSummary.student),
             )
             .where(
                 and_(

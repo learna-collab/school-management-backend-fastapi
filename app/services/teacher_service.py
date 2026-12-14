@@ -42,15 +42,9 @@ class TeacherService:
         if not has_access:
             raise ValueError("You are not assigned to this class")
 
-        active_session = await self.session_repo.get_active_session(
-            db,
-            user.school_id,
-        )
-
-        active_term = await self.session_repo.get_active_term(
-            db,
-            user.school_id,
-        )
+        active_period = await self.session_repo.get_active_period(db, user.school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
 
         students = await self.repo.get_students_by_class(
             db=db,

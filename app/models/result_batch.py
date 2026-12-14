@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -90,6 +90,17 @@ class ResultBatch(
         "ResultApproval",
         back_populates="batch",
         cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_result_batches_school_class_period",
+            "school_id",
+            "class_id",
+            "session_id",
+            "term_id",
+            "created_at",
+        ),
     )
 
     school_class = relationship("Class")

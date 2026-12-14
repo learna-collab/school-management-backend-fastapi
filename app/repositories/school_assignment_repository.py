@@ -405,29 +405,39 @@ class SchoolAssignmentRepository:
         from_session_id: UUID,
         to_session_id: UUID,
     ):
+        """Promote the active source roster using two bounded SELECTs.
+
+        The previous implementation checked the target session once per
+        student (N+1). We now fetch existing target-session IDs in one query,
+        create all missing enrolments together, and retain the existing rule
+        that a student already enrolled in the destination session is skipped.
+        """
         result = await db.execute(
             select(StudentEnrollment).where(
                 StudentEnrollment.class_id == from_class_id,
                 StudentEnrollment.session_id == from_session_id,
+                StudentEnrollment.is_current.is_(True),
             )
         )
+        source_enrollments = list(result.scalars().all())
+        if not source_enrollments:
+            return 0
 
-        enrollments = result.scalars().all()
-
-        count = 0
-
-        for enrollment in enrollments:
-            exists = await db.execute(
-                select(StudentEnrollment).where(
-                    StudentEnrollment.student_id == enrollment.student_id,
-                    StudentEnrollment.session_id == to_session_id,
-                )
+        student_ids = {enrollment.student_id for enrollment in source_enrollments}
+        existing_result = await db.execute(
+            select(StudentEnrollment.student_id).where(
+                StudentEnrollment.student_id.in_(student_ids),
+                StudentEnrollment.session_id == to_session_id,
             )
+        )
+        existing_student_ids = set(existing_result.scalars().all())
 
-            if exists.scalar_one_or_none():
+        new_enrollments = []
+        for enrollment in source_enrollments:
+            if enrollment.student_id in existing_student_ids:
                 continue
 
-            db.add(
+            new_enrollments.append(
                 StudentEnrollment(
                     school_id=enrollment.school_id,
                     student_id=enrollment.student_id,
@@ -436,14 +446,13 @@ class SchoolAssignmentRepository:
                     is_current=True,
                 )
             )
-
             enrollment.is_current = False
 
-            count += 1
+        if new_enrollments:
+            db.add_all(new_enrollments)
 
         await db.commit()
-
-        return count
+        return len(new_enrollments)
 
     async def update_student_enrollment_class(
         self,

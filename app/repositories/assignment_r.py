@@ -379,6 +379,57 @@ class AssignmentRepository:
 
         return result.scalars().all()
 
+    async def get_class_subject_ids(
+        self,
+        db: AsyncSession,
+        class_id: UUID,
+        school_id: UUID,
+    ) -> set[UUID]:
+        """Fetch configured subject IDs once for assignment reconciliation."""
+        result = await db.execute(
+            select(ClassSubject.subject_id).where(
+                ClassSubject.class_id == class_id,
+                ClassSubject.school_id == school_id,
+            )
+        )
+        return set(result.scalars().all())
+
+    async def delete_teacher_assignments_by_subjects(
+        self,
+        db: AsyncSession,
+        *,
+        class_id: UUID,
+        school_id: UUID,
+        subject_ids: set[UUID],
+    ) -> None:
+        if not subject_ids:
+            return
+        await db.execute(
+            delete(TeacherClassSubject).where(
+                TeacherClassSubject.class_id == class_id,
+                TeacherClassSubject.school_id == school_id,
+                TeacherClassSubject.subject_id.in_(subject_ids),
+            )
+        )
+
+    async def delete_class_subjects_by_subjects(
+        self,
+        db: AsyncSession,
+        *,
+        class_id: UUID,
+        school_id: UUID,
+        subject_ids: set[UUID],
+    ) -> None:
+        if not subject_ids:
+            return
+        await db.execute(
+            delete(ClassSubject).where(
+                ClassSubject.class_id == class_id,
+                ClassSubject.school_id == school_id,
+                ClassSubject.subject_id.in_(subject_ids),
+            )
+        )
+
     # =====================================================
     # DELETE ASSIGNMENTS NOT IN PAYLOAD
     # =====================================================

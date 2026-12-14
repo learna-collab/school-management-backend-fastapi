@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Date, ForeignKey, Numeric, String, Text
+from sqlalchemy import Date, ForeignKey, Index, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -24,6 +24,9 @@ class Expense(
     TimestampMixin,
 ):
     __tablename__ = "expenses"
+    __table_args__ = (
+        Index("ix_fin_expenses_school_date", "school_id", "expense_date"),
+    )
 
     category_id: Mapped[UUID] = mapped_column(
         ForeignKey(

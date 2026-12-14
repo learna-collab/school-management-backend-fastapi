@@ -77,10 +77,9 @@ class SchoolClassService:
     # ==========================================================
 
     async def get_class_dashboard(self, db, class_id: UUID, school_id):
-        print("school_id=========================", school_id)
-        active_session = await self.session_repo.get_active_session(db, school_id)
-
-        active_term = await self.session_repo.get_active_term(db, school_id)
+        active_period = await self.session_repo.get_active_period(db, school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
 
         if not active_session or not active_term:
             dashboard = await self.repo.get_class_basic_info(

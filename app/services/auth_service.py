@@ -1,4 +1,6 @@
+import logging
 import secrets
+from time import perf_counter
 from datetime import UTC, datetime, timedelta
 
 from app.models.password_reset import PasswordResetToken
@@ -7,6 +9,9 @@ from app.models.user import UserRole
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.services.email_service import email_service
 from app.services.user_service import UserService
+logger = logging.getLogger(__name__)
+
+
 from app.utils.helper import (
     create_access_token,
     create_refresh_token,
@@ -73,14 +78,11 @@ class AuthService:
         username: str,
         password: str,
     ):
-        user = None
+        lookup_started = perf_counter()
 
         # -----------------------------------
         # SCHOOL ADMIN / SUPER ADMIN
         # login without school slug
-        #
-        # Example:
-        # superadmin@example.com
         # -----------------------------------
         if "@" in username:
             user = await self.user_service.get_by_email(
@@ -89,39 +91,59 @@ class AuthService:
             )
 
             if not user:
+                logger.info(
+                    "auth.login.user_lookup_finished method=email found=false duration_ms=%.2f",
+                    (perf_counter() - lookup_started) * 1000,
+                )
                 return None
 
             if user.role != "SUPER_ADMIN":
+                logger.info(
+                    "auth.login.user_lookup_finished method=email role_allowed=false duration_ms=%.2f",
+                    (perf_counter() - lookup_started) * 1000,
+                )
                 return None
-
-        # -----------------------------------
-        # STUDENTS / TEACHERS / PARENTS
-        #
-        # Example:
-        # lerna_john
-        # -----------------------------------
+            lookup_method = "email"
         else:
             user = await self.user_service.get_by_username(
                 db,
                 username.strip().upper(),
             )
+            lookup_method = "username"
 
             if not user:
+                logger.info(
+                    "auth.login.user_lookup_finished method=username found=false duration_ms=%.2f",
+                    (perf_counter() - lookup_started) * 1000,
+                )
                 return None
 
-        # -----------------------------------
-        # VERIFY PASSWORD
-        # -----------------------------------
-        if not verify_password(
-            password,
-            user.password_hash,
-        ):
+        logger.info(
+            "auth.login.user_lookup_finished method=%s found=true duration_ms=%.2f",
+            lookup_method,
+            (perf_counter() - lookup_started) * 1000,
+        )
+
+        password_started = perf_counter()
+        password_valid = verify_password(password, user.password_hash)
+        logger.info(
+            "auth.login.password_check_finished duration_ms=%.2f valid=%s",
+            (perf_counter() - password_started) * 1000,
+            password_valid,
+        )
+        if not password_valid:
             return None
 
-        return await self._create_auth_result(
+        token_started = perf_counter()
+        result = await self._create_auth_result(
             db=db,
             user=user,
         )
+        logger.info(
+            "auth.login.token_persistence_finished duration_ms=%.2f",
+            (perf_counter() - token_started) * 1000,
+        )
+        return result
 
     async def vendor_login(
         self,

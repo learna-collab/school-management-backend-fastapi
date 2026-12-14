@@ -46,15 +46,9 @@ class AttendanceService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not assigned to this class.",
             )
-        active_session = await self.period_repo.get_active_session(
-            db,
-            teacher.school_id,
-        )
-
-        active_term = await self.period_repo.get_active_term(
-            db,
-            teacher.school_id,
-        )
+        active_period = await self.period_repo.get_active_period(db, teacher.school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
         sheet = await self.repo.get_sheet_by_scope(
             db=db,
             school_id=teacher.school_id,
@@ -148,15 +142,9 @@ class AttendanceService:
         class_id,
         attendance_date,
     ):
-        active_session = await self.period_repo.get_active_session(
-            db,
-            teacher.school_id,
-        )
-
-        active_term = await self.period_repo.get_active_term(
-            db,
-            teacher.school_id,
-        )
+        active_period = await self.period_repo.get_active_period(db, teacher.school_id)
+        active_session = active_period.session if active_period else None
+        active_term = active_period.term if active_period else None
 
         sheet = await self.repo.get_class_attendance(
             db=db,

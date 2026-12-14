@@ -65,4 +65,9 @@ class AttendanceRecord(
             "student_id",
             "sheet_id",
         ),
+        Index(
+            "ix_attendance_student_status",
+            "student_id",
+            "status",
+        ),
     )

@@ -57,8 +57,9 @@ class DashboardService:
             else 0
         )
 
-        session = await self.repo.get_active_session(db, school_id=user.school_id)
-        term = await self.repo.get_active_term(db, school_id=user.school_id)
+        active_period = await self.repo.get_active_period(db, user.school_id)
+        session = active_period.session if active_period else None
+        term = active_period.term if active_period else None
 
         return {
             "student_name": f"{user.first_name} {user.last_name}",
@@ -98,10 +99,8 @@ class DashboardService:
         db,
         user,
     ):
-        session = await self.repo.get_active_session(
-            db,
-            user.school_id,
-        )
+        active_period = await self.repo.get_active_period(db, user.school_id)
+        session = active_period.session if active_period else None
 
         classes = await self.repo.get_teacher_classes(
             db,

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey
+from sqlalchemy import Boolean, ForeignKey, Index
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -9,6 +9,14 @@ from app.db.base import Base, TimestampMixin, UUIDMixin
 
 class SchoolAcademicPeriod(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "school_academic_periods"
+    __table_args__ = (
+        Index(
+            "ix_school_academic_periods_school_current_updated",
+            "school_id",
+            "is_current",
+            "updated_at",
+        ),
+    )
 
     school_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),

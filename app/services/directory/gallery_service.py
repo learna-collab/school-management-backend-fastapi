@@ -42,12 +42,7 @@ class SchoolGalleryService:
                 school_id,
             )
 
-        existing = await self.repo.get_all_for_admin(
-            db,
-            school_id,
-        )
-
-        next_order = len(existing) + 1
+        next_order = await self.repo.get_next_display_order(db, school_id)
 
         image = SchoolGallery(
             school_id=school_id,
@@ -105,15 +100,15 @@ class SchoolGalleryService:
 
         image_map = {image.id: image for image in images}
 
+        changed_images = []
         for index, image_id in enumerate(image_ids, start=1):
             image = image_map.get(image_id)
-
             if image:
                 image.display_order = index
-                await self.repo.save(
-                    db,
-                    image,
-                )
+                changed_images.append(image)
+
+        # One transaction/commit for the complete reorder instead of one per row.
+        await self.repo.save_many(db, changed_images)
 
         return await self.repo.get_all_for_admin(
             db,

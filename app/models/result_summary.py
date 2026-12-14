@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Float, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import Float, ForeignKey, Index, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import (
@@ -80,4 +80,5 @@ class ResultSummary(
             "student_id",
             name="uq_result_summary",
         ),
+        Index("ix_result_summaries_batch_position", "batch_id", "position"),
     )

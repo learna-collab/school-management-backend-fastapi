@@ -168,8 +168,6 @@ class TeacherAssignmentRepository:
         teacher_id,
         class_id,
     ):
-        print("teacher_id:", teacher_id)
-        print("class_id:", class_id)
         result = await db.execute(
             select(ClassTeacher.id).where(
                 ClassTeacher.teacher_id == teacher_id,

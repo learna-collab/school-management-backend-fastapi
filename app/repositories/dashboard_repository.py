@@ -1,5 +1,5 @@
 from sqlalchemy import func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.academic_session import AcademicSession
 from app.models.attendance_record import (
@@ -31,8 +31,8 @@ class DashboardRepository:
         result = await db.execute(
             select(SchoolAcademicPeriod)
             .options(
-                selectinload(SchoolAcademicPeriod.session),
-                selectinload(SchoolAcademicPeriod.term),
+                joinedload(SchoolAcademicPeriod.session),
+                joinedload(SchoolAcademicPeriod.term),
             )
             .where(
                 SchoolAcademicPeriod.school_id == school_id,
@@ -44,12 +44,16 @@ class DashboardRepository:
 
         return result.scalars().first()
 
+    async def get_active_period(self, db, school_id):
+        """Fetch the active session and term together in one database round trip."""
+        return await self.get_current_period(db, school_id)
+
     async def get_active_session(self, db, school_id):
-        period = await self.get_current_period(db, school_id)
+        period = await self.get_active_period(db, school_id)
         return period.session if period else None
 
     async def get_active_term(self, db, school_id):
-        period = await self.get_current_period(db, school_id)
+        period = await self.get_active_period(db, school_id)
         return period.term if period else None
 
     # ==================================================
@@ -74,37 +78,26 @@ class DashboardRepository:
         db,
         student_id,
     ):
-        present = await db.scalar(
-            select(func.count())
-            .select_from(AttendanceRecord)
-            .where(
-                AttendanceRecord.student_id == student_id,
-                AttendanceRecord.status == AttendanceStatus.PRESENT,
+        result = await db.execute(
+            select(
+                AttendanceRecord.status,
+                func.count(AttendanceRecord.id),
             )
+            .where(AttendanceRecord.student_id == student_id)
+            .group_by(AttendanceRecord.status)
         )
 
-        absent = await db.scalar(
-            select(func.count())
-            .select_from(AttendanceRecord)
-            .where(
-                AttendanceRecord.student_id == student_id,
-                AttendanceRecord.status == AttendanceStatus.ABSENT,
-            )
-        )
-
-        late = await db.scalar(
-            select(func.count())
-            .select_from(AttendanceRecord)
-            .where(
-                AttendanceRecord.student_id == student_id,
-                AttendanceRecord.status == AttendanceStatus.LATE,
-            )
-        )
+        counts = {
+            AttendanceStatus.PRESENT: 0,
+            AttendanceStatus.ABSENT: 0,
+            AttendanceStatus.LATE: 0,
+        }
+        counts.update({status: count for status, count in result.all()})
 
         return {
-            "present": present or 0,
-            "absent": absent or 0,
-            "late": late or 0,
+            "present": counts[AttendanceStatus.PRESENT],
+            "absent": counts[AttendanceStatus.ABSENT],
+            "late": counts[AttendanceStatus.LATE],
         }
 
     async def get_current_student_enrollment(

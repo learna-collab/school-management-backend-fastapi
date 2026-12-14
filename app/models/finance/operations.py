@@ -28,6 +28,12 @@ class FinanceInvoice(Base, UUIDMixin, TenantMixin, TimestampMixin):
         CheckConstraint("total_amount >= 0", name="invoice_total_nonnegative"),
         CheckConstraint("amount_paid >= 0", name="invoice_paid_nonnegative"),
         Index("ix_finance_invoice_school_student", "school_id", "student_id"),
+        Index(
+            "ix_fin_invoices_school_status_issue_date",
+            "school_id",
+            "status",
+            "issue_date",
+        ),
     )
     student_id: Mapped[UUID] = mapped_column(
         ForeignKey("student_profiles.id", ondelete="RESTRICT"),
@@ -83,6 +89,7 @@ class FinanceInvoicePayment(Base, UUIDMixin, TenantMixin, TimestampMixin):
             "school_id", "reference", name="uq_finance_invoice_payment_reference"
         ),
         CheckConstraint("amount > 0", name="invoice_payment_amount_positive"),
+        Index("ix_fin_invoice_payments_school_date", "school_id", "payment_date"),
     )
     invoice_id: Mapped[UUID] = mapped_column(
         ForeignKey("finance_invoices.id", ondelete="RESTRICT"),
@@ -126,6 +133,12 @@ class FinanceJournalEntry(Base, UUIDMixin, TenantMixin, TimestampMixin):
         UniqueConstraint(
             "school_id", "entry_number", name="uq_finance_journal_school_number"
         ),
+        Index(
+            "ix_fin_journal_entries_school_status_date",
+            "school_id",
+            "status",
+            "entry_date",
+        ),
     )
     entry_number: Mapped[str] = mapped_column(String(60), nullable=False)
     entry_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
@@ -144,6 +157,18 @@ class FinanceJournalLine(Base, UUIDMixin, TenantMixin, TimestampMixin):
         CheckConstraint("debit >= 0", name="journal_debit_nonnegative"),
         CheckConstraint("credit >= 0", name="journal_credit_nonnegative"),
         CheckConstraint("NOT (debit > 0 AND credit > 0)", name="journal_line_one_side"),
+        Index(
+            "ix_fin_journal_lines_school_entry_account",
+            "school_id",
+            "entry_id",
+            "account_id",
+        ),
+        Index(
+            "ix_fin_journal_lines_school_account_entry",
+            "school_id",
+            "account_id",
+            "entry_id",
+        ),
     )
     entry_id: Mapped[UUID] = mapped_column(
         ForeignKey("finance_journal_entries.id", ondelete="CASCADE"),
@@ -177,6 +202,12 @@ class PayrollRecord(Base, UUIDMixin, TenantMixin, TimestampMixin):
         CheckConstraint(
             "basic_salary >= 0 AND allowances >= 0 AND deductions >= 0",
             name="payroll_amounts_nonnegative",
+        ),
+        Index(
+            "ix_fin_payroll_school_status_payment_date",
+            "school_id",
+            "status",
+            "payment_date",
         ),
     )
     employee_user_id: Mapped[UUID] = mapped_column(
