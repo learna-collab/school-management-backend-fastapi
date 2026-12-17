@@ -1096,6 +1096,73 @@ class ResultService:
                     db,
                 )
 
+    async def unpublish_result(
+        self,
+        db,
+        batch_id,
+        admin,
+    ):
+        """Unpublish a result batch so the assigned teacher can correct it."""
+        batch = await self.repo.get_batch(
+            db,
+            batch_id,
+            admin.school_id,
+        )
+
+        if not batch:
+            raise HTTPException(
+                status_code=404,
+                detail="Result batch not found.",
+            )
+
+        if batch.status != "PUBLISHED":
+            raise HTTPException(
+                status_code=400,
+                detail="Only published results can be unpublished.",
+            )
+
+        committed = False
+
+        try:
+            batch.status = "REJECTED"
+            batch.requires_review = True
+            batch.published_at = None
+
+            await self.repo.save_batch(
+                db,
+                batch,
+            )
+
+            await self.repo.create_approval_log(
+                db,
+                ResultApproval(
+                    school_id=admin.school_id,
+                    batch_id=batch.id,
+                    action_by=admin.id,
+                    action="UNPUBLISHED",
+                    note="Results unpublished by school administrator for teacher corrections.",
+                    action_at=datetime.now(UTC),
+                ),
+            )
+
+            await self.repo.commit(
+                db,
+            )
+
+            committed = True
+
+            return ResultBatchStatusResponse(
+                batch_id=batch.id,
+                status=batch.status,
+                message="Result unpublished successfully. The assigned teacher can now make corrections.",
+            )
+
+        finally:
+            if not committed:
+                await self.repo.rollback(
+                    db,
+                )
+
     async def update_result_record(
         self,
         db,

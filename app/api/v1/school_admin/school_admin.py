@@ -294,6 +294,21 @@ async def publish_result(
     )
 
 
+@router.post(
+    "/results/{batch_id}/unpublish",
+)
+async def unpublish_result(
+    batch_id: UUID,
+    db: DBSession,
+    user: RequireSchoolAdmin,
+):
+    return await result_service.unpublish_result(
+        db=db,
+        batch_id=batch_id,
+        admin=user,
+    )
+
+
 @router.patch(
     "/results/records/{record_id}",
 )
