@@ -45,10 +45,42 @@ class ResultService:
         return {student.user_id for student in class_students}
 
     async def _map_current_class_result(self, db, batch):
-        """Map only the active class roster while retaining finalized history."""
+        """Map the active roster and only subjects configured for this class.
+
+        Result batches may contain legacy rows created before Academic Setup
+        became the source of truth, or rows left behind after subjects were
+        removed from a class. Those rows must not become columns in the live
+        teacher/school-admin result sheet or affect its calculations.
+
+        ClassSubject is authoritative whenever the class has configured
+        subjects. For legacy classes with no ClassSubject mappings, preserve
+        the existing result behaviour.
+        """
         visible_student_ids = await self._get_current_roster_student_ids(
             db, batch.class_id, batch.session_id, batch.term_id
         )
+
+        class_subject_assignments = await self.assignment_repo.get_class_subjects(
+            db,
+            batch.class_id,
+        )
+        configured_subject_ids = {
+            assignment.subject_id
+            for assignment in class_subject_assignments
+            if assignment.subject is not None
+            and assignment.subject.school_id == batch.school_id
+        }
+
+        if configured_subject_ids:
+            # Filter the loaded relationship in memory. This affects only the
+            # response/calculation for this request; it does not delete or
+            # rewrite historical ResultRecord rows in the database.
+            batch.records = [
+                record
+                for record in (batch.records or [])
+                if record.subject_id in configured_subject_ids
+            ]
+
         return ResultMapper.class_result(
             batch,
             visible_student_ids=visible_student_ids,
